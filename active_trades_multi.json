@@ -1,1 +1,110 @@
-{}
+{
+  "Nifty 50": {
+    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
+    "index": "Nifty 50",
+    "strategy": "Straddle + Hedge",
+    "summary": "Straddle 25800 CE+PE / Hedge 500pts",
+    "lots": 1,
+    "qty": 65,
+    "exch": "NFO",
+    "legs": [
+      {
+        "action": "BUY",
+        "strike": 26300,
+        "side": "CE",
+        "entry_ltp": 9.2,
+        "symbol": "NIFTY01DEC2626300CE",
+        "token": "47918",
+        "exch": "NFO",
+        "last_valid_ltp": 9.2
+      },
+      {
+        "action": "BUY",
+        "strike": 25300,
+        "side": "PE",
+        "entry_ltp": 7.0,
+        "symbol": "NIFTY01DEC2625300PE",
+        "token": "47803",
+        "exch": "NFO",
+        "last_valid_ltp": 7.0
+      },
+      {
+        "action": "SELL",
+        "strike": 25800,
+        "side": "CE",
+        "entry_ltp": 116.85,
+        "symbol": "NIFTY01DEC2625800CE",
+        "token": "47839",
+        "exch": "NFO",
+        "last_valid_ltp": 116.85
+      },
+      {
+        "action": "SELL",
+        "strike": 25800,
+        "side": "PE",
+        "entry_ltp": 115.0,
+        "symbol": "NIFTY01DEC2625800PE",
+        "token": "47846",
+        "exch": "NFO",
+        "last_valid_ltp": 115.0
+      }
+    ],
+    "entry_time": "10:00:15 AM",
+    "sl_rs": 1700.0,
+    "last_mtm": 0.0
+  },
+  "Sensex": {
+    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
+    "index": "Sensex",
+    "strategy": "Straddle + Hedge",
+    "summary": "Straddle 84000 CE+PE / Hedge 1500pts",
+    "lots": 1,
+    "qty": 25,
+    "exch": "BFO",
+    "legs": [
+      {
+        "action": "BUY",
+        "strike": 85500,
+        "side": "CE",
+        "entry_ltp": 152.6,
+        "symbol": "SENSEX26D0385500CE",
+        "token": "824957",
+        "exch": "BFO",
+        "last_valid_ltp": 152.6
+      },
+      {
+        "action": "BUY",
+        "strike": 82500,
+        "side": "PE",
+        "entry_ltp": 114.55,
+        "symbol": "SENSEX26D0382500PE",
+        "token": "822187",
+        "exch": "BFO",
+        "last_valid_ltp": 114.55
+      },
+      {
+        "action": "SELL",
+        "strike": 84000,
+        "side": "CE",
+        "entry_ltp": 642.25,
+        "symbol": "SENSEX26D0384000CE",
+        "token": "824008",
+        "exch": "BFO",
+        "last_valid_ltp": 642.25
+      },
+      {
+        "action": "SELL",
+        "strike": 84000,
+        "side": "PE",
+        "entry_ltp": 549.2,
+        "symbol": "SENSEX26D0384000PE",
+        "token": "823425",
+        "exch": "BFO",
+        "last_valid_ltp": 549.2
+      }
+    ],
+    "entry_time": "10:00:15 AM",
+    "sl_rs": 1700.0,
+    "last_mtm": 0.0
+  }
+}
