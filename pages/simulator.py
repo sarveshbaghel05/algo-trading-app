@@ -1,8 +1,9 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.graph_objects as go
 from datetime import datetime, timedelta
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
 
 st.set_page_config(page_title="Options Simulator", layout="wide")
 
@@ -13,9 +14,22 @@ INDEX_CONFIG = {
 }
 
 EXPIRIES = {
-    "20 Nov 2026 (Weekly)": ["16 Nov 2026", "17 Nov 2026", "18 Nov 2026", "19 Nov 2026", "20 Nov 2026 (Expiry)"],
-    "27 Nov 2026 (Monthly)": ["23 Nov 2026", "24 Nov 2026", "25 Nov 2026", "26 Nov 2026", "27 Nov 2026 (Expiry)"],
+    "20 Nov 2026 (Weekly)": [
+        "16 Nov 2026",
+        "17 Nov 2026",
+        "18 Nov 2026",
+        "19 Nov 2026",
+        "20 Nov 2026 (Expiry)",
+    ],
+    "27 Nov 2026 (Monthly)": [
+        "23 Nov 2026",
+        "24 Nov 2026",
+        "25 Nov 2026",
+        "26 Nov 2026",
+        "27 Nov 2026 (Expiry)",
+    ],
 }
+
 
 @st.cache_data
 def get_day_data(index_name, expiry_name, selected_date):
@@ -34,7 +48,6 @@ def get_day_data(index_name, expiry_name, selected_date):
     spots = np.round(start_spot + np.cumsum(spot_moves), 2)
 
     center_strike = int(round(start_spot / step) * step)
-    # ATM के ऊपर-नीचे 10+ स्ट्राइक्स कवर करने के लिए 15 स्ट्राइक्स की रेंज जनरेट करें
     strikes = list(range(center_strike - (15 * step), center_strike + (16 * step), step))
 
     is_expiry = "Expiry" in selected_date
@@ -55,7 +68,9 @@ def get_day_data(index_name, expiry_name, selected_date):
             pe_intr = max(0.0, strike - spot)
             dist = abs(spot - strike)
 
-            time_val = max(1.5, (step * 2.3 * base_iv_factor * np.exp(-dist / (step * 4.5))) * (0.35 + 0.65 * decay))
+            time_val = max(
+                1.5, (step * 2.3 * base_iv_factor * np.exp(-dist / (step * 4.5))) * (0.35 + 0.65 * decay)
+            )
             ce_ltp = round(max(0.5, ce_intr + time_val + np.random.uniform(-0.8, 0.8)), 2)
             pe_ltp = round(max(0.5, pe_intr + time_val + np.random.uniform(-0.8, 0.8)), 2)
 
@@ -63,21 +78,25 @@ def get_day_data(index_name, expiry_name, selected_date):
                 curr_ce_oi[strike] = max(50000, curr_ce_oi[strike] + np.random.randint(-25000, 45000))
                 curr_pe_oi[strike] = max(50000, curr_pe_oi[strike] + np.random.randint(-25000, 45000))
 
-            records.append({
-                "time_str": ts.strftime("%H:%M"),
-                "spot": spot,
-                "strike": strike,
-                "ce_ltp": ce_ltp,
-                "ce_oi": curr_ce_oi[strike],
-                "ce_coi": curr_ce_oi[strike] - base_ce_oi[strike],
-                "pe_ltp": pe_ltp,
-                "pe_oi": curr_pe_oi[strike],
-                "pe_coi": curr_pe_oi[strike] - base_pe_oi[strike],
-            })
+            records.append(
+                {
+                    "time_str": ts.strftime("%H:%M"),
+                    "spot": spot,
+                    "strike": strike,
+                    "ce_ltp": ce_ltp,
+                    "ce_oi": curr_ce_oi[strike],
+                    "ce_coi": curr_ce_oi[strike] - base_ce_oi[strike],
+                    "pe_ltp": pe_ltp,
+                    "pe_oi": curr_pe_oi[strike],
+                    "pe_coi": curr_pe_oi[strike] - base_pe_oi[strike],
+                }
+            )
 
     return pd.DataFrame(records), [ts.strftime("%H:%M") for ts in timestamps]
 
-# Session State
+
+if "sim_active_open" not in st.session_state:
+    st.session_state.sim_active_open = False
 if "sim_idx" not in st.session_state:
     st.session_state.sim_idx = 45
 if "sim_positions" not in st.session_state:
@@ -87,7 +106,19 @@ if "sim_booked_pnl" not in st.session_state:
 if "last_context" not in st.session_state:
     st.session_state.last_context = ""
 
-# --- 1. टॉप फिल्टर बार (Index, Expiry, Date, Lots) ---
+st.subheader("🧪 Options Simulator (बटन दबाने पर ही चालू होगा)")
+sc1, sc2 = st.columns([1.4, 1])
+if sc1.button("▶️ सिम्युलेटर डेटा लोड / रिफ्रेश करें", type="primary", use_container_width=True):
+    st.session_state.sim_active_open = True
+    st.rerun()
+if sc2.button("⏹️ सिम्युलेटर बंद रखें", use_container_width=True):
+    st.session_state.sim_active_open = False
+    st.rerun()
+
+if not st.session_state.sim_active_open:
+    st.info("⏸️ सिम्युलेटर अभी शांत/बंद है। प्रैक्टिस के लिए **'सिम्युलेटर डेटा लोड / रिफ्रेश करें'** बटन दबाएं।")
+    st.stop()
+
 c1, c2, c3, c4 = st.columns(4)
 sel_index = c1.selectbox("Index", list(INDEX_CONFIG.keys()))
 sel_expiry = c2.selectbox("Expiry", list(EXPIRIES.keys()))
@@ -104,19 +135,19 @@ if st.session_state.last_context != current_context:
 df_day, all_times = get_day_data(sel_index, sel_expiry, sel_date)
 lot_size = INDEX_CONFIG[sel_index]["lot"]
 
+
 def move_time(mins):
     st.session_state.sim_idx = max(0, min(len(all_times) - 1, st.session_state.sim_idx + mins))
+
 
 curr_time = all_times[st.session_state.sim_idx]
 curr_df = df_day[df_day["time_str"] == curr_time].reset_index(drop=True)
 spot_now = curr_df["spot"].iloc[0]
 atm_strike = min(curr_df["strike"], key=lambda x: abs(x - spot_now))
 
-# ATM के ऊपर 10 और नीचे 10 स्ट्राइक्स (कुल 21 स्ट्राइक्स) निकालें
 atm_idx = curr_df[curr_df["strike"] == atm_strike].index[0]
-view_df = curr_df.iloc[max(0, atm_idx - 10): min(len(curr_df), atm_idx + 11)].copy().reset_index(drop=True)
+view_df = curr_df.iloc[max(0, atm_idx - 10) : min(len(curr_df), atm_idx + 11)].copy().reset_index(drop=True)
 
-# --- 2. Spot & Time Machine Controller ---
 st.info(f"⏰ **Time:** {curr_time}  |  📈 **{sel_index} Spot:** {spot_now:,.2f}  |  🎯 **ATM:** {atm_strike}")
 
 jump_t = st.select_slider("समय आगे-पीछे खिसकाएं (Time Slider):", options=all_times, value=curr_time)
@@ -125,19 +156,30 @@ if jump_t != curr_time:
     st.rerun()
 
 t_cols = st.columns(7)
-if t_cols[0].button("-15m"): move_time(-15); st.rerun()
-if t_cols[1].button("-5m"): move_time(-5); st.rerun()
-if t_cols[2].button("-1m"): move_time(-1); st.rerun()
-if t_cols[3].button("+1m", type="primary"): move_time(1); st.rerun()
-if t_cols[4].button("+5m", type="primary"): move_time(5); st.rerun()
-if t_cols[5].button("+15m", type="primary"): move_time(15); st.rerun()
+if t_cols[0].button("-15m"):
+    move_time(-15)
+    st.rerun()
+if t_cols[1].button("-5m"):
+    move_time(-5)
+    st.rerun()
+if t_cols[2].button("-1m"):
+    move_time(-1)
+    st.rerun()
+if t_cols[3].button("+1m", type="primary"):
+    move_time(1)
+    st.rerun()
+if t_cols[4].button("+5m", type="primary"):
+    move_time(5)
+    st.rerun()
+if t_cols[5].button("+15m", type="primary"):
+    move_time(15)
+    st.rerun()
 if t_cols[6].button("Reset"):
     st.session_state.sim_idx = 45
     st.session_state.sim_positions = []
     st.session_state.sim_booked_pnl = 0.0
     st.rerun()
 
-# --- 3. ऊपर का सेक्शन: MTM, Payoff Graph और Active Positions ---
 st.divider()
 open_pos = [p for p in st.session_state.sim_positions if p["status"] == "OPEN"]
 running_pnl = 0.0
@@ -167,11 +209,14 @@ if open_pos:
     km2.metric("Booked P&L", f"₹{st.session_state.sim_booked_pnl:,.0f}")
     km3.metric("Net Total P&L", f"₹{net_mtm:,.0f}", delta=f"{net_mtm:,.0f}")
 
-    # Payoff Graph
     spot_range = np.linspace(spot_now * 0.96, spot_now * 1.04, 150)
     payoff = np.zeros_like(spot_range) + st.session_state.sim_booked_pnl
     for p in open_pos:
-        intr = np.maximum(0, spot_range - p["strike"]) if p["type"] == "CE" else np.maximum(0, p["strike"] - spot_range)
+        intr = (
+            np.maximum(0, spot_range - p["strike"])
+            if p["type"] == "CE"
+            else np.maximum(0, p["strike"] - spot_range)
+        )
         leg_pnl = (p["entry"] - intr) * p["qty"] if p["side"] == "SELL" else (intr - p["entry"]) * p["qty"]
         payoff += leg_pnl
 
@@ -180,15 +225,31 @@ if open_pos:
     mp2.error(f"Max Loss (Expiry): **₹{np.min(payoff):,.0f}**")
 
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=spot_range, y=payoff, mode="lines", fill="tozeroy", name="Payoff", line=dict(color="#26a69a", width=2.5)))
+    fig.add_trace(
+        go.Scatter(
+            x=spot_range,
+            y=payoff,
+            mode="lines",
+            fill="tozeroy",
+            name="Payoff",
+            line=dict(color="#26a69a", width=2.5),
+        )
+    )
     fig.add_hline(y=0, line_dash="dash", line_color="gray")
     fig.add_vline(x=spot_now, line_dash="dot", line_color="#f59e0b", annotation_text="Spot")
-    fig.update_layout(title="📈 Expiry Payoff Graph", height=260, margin=dict(l=10, r=10, t=35, b=10), xaxis_title=sel_index, yaxis_title="P&L (₹)")
+    fig.update_layout(
+        title="📈 Expiry Payoff Graph",
+        height=260,
+        margin=dict(l=10, r=10, t=35, b=10),
+        xaxis_title=sel_index,
+        yaxis_title="P&L (₹)",
+    )
     st.plotly_chart(fig, use_container_width=True)
 else:
-    st.write(f"💰 **Booked P&L:** ₹{st.session_state.sim_booked_pnl:,.0f} | नीचे Quick Trade Bar से स्ट्राइक चुनकर **Buy** या **Sell** करें।")
+    st.write(
+        f"💰 **Booked P&L:** ₹{st.session_state.sim_booked_pnl:,.0f} | नीचे Quick Trade Bar से स्ट्राइक चुनकर **Buy** या **Sell** करें।"
+    )
 
-# --- 4. नीचे का सेक्शन: Live-Style Option Chain (ATM ± 10 Strikes) ---
 st.divider()
 st.subheader(f"📋 Option Chain @ {curr_time} (ATM: {atm_strike} | ±10 Strikes)")
 
@@ -198,18 +259,22 @@ s1, s2 = st.columns(2)
 s1.error(f"🔴 **Top 3 Call OI:** {', '.join(top_ce['strike'].astype(str))} | Total Chg OI: **{top_ce['ce_coi'].sum():+,}**")
 s2.success(f"🟢 **Top 3 Put OI:** {', '.join(top_pe['strike'].astype(str))} | Total Chg OI: **{top_pe['pe_coi'].sum():+,}**")
 
+
 def add_trade(strike, opt_type, side, price):
-    st.session_state.sim_positions.append({
-        "id": len(st.session_state.sim_positions) + 1,
-        "time": curr_time,
-        "strike": strike,
-        "type": opt_type,
-        "side": side,
-        "lots": default_lots,
-        "qty": default_lots * lot_size,
-        "entry": price,
-        "status": "OPEN"
-    })
+    st.session_state.sim_positions.append(
+        {
+            "id": len(st.session_state.sim_positions) + 1,
+            "time": curr_time,
+            "strike": strike,
+            "type": opt_type,
+            "side": side,
+            "lots": default_lots,
+            "qty": default_lots * lot_size,
+            "entry": price,
+            "status": "OPEN",
+        }
+    )
+
 
 strikes_list = view_df["strike"].tolist()
 qt1, qt2, qt3, qt4, qt5 = st.columns([1.4, 1, 1, 1, 1])
@@ -217,22 +282,28 @@ sel_strike = qt1.selectbox("Strike चुनें (Trade के लिए):", s
 sel_row = view_df[view_df["strike"] == sel_strike].iloc[0]
 
 if qt2.button(f"Sell CE ₹{sel_row['ce_ltp']}", type="primary", use_container_width=True):
-    add_trade(sel_strike, "CE", "SELL", sel_row["ce_ltp"]); st.rerun()
+    add_trade(sel_strike, "CE", "SELL", sel_row["ce_ltp"])
+    st.rerun()
 if qt3.button(f"Buy CE ₹{sel_row['ce_ltp']}", use_container_width=True):
-    add_trade(sel_strike, "CE", "BUY", sel_row["ce_ltp"]); st.rerun()
+    add_trade(sel_strike, "CE", "BUY", sel_row["ce_ltp"])
+    st.rerun()
 if qt4.button(f"Sell PE ₹{sel_row['pe_ltp']}", type="primary", use_container_width=True):
-    add_trade(sel_strike, "PE", "SELL", sel_row["pe_ltp"]); st.rerun()
+    add_trade(sel_strike, "PE", "SELL", sel_row["pe_ltp"])
+    st.rerun()
 if qt5.button(f"Buy PE ₹{sel_row['pe_ltp']}", use_container_width=True):
-    add_trade(sel_strike, "PE", "BUY", sel_row["pe_ltp"]); st.rerun()
+    add_trade(sel_strike, "PE", "BUY", sel_row["pe_ltp"])
+    st.rerun()
 
-oc_table = pd.DataFrame({
-    "CE OI": view_df["ce_oi"].apply(lambda x: f"{x:,}"),
-    "CE Chg OI": view_df["ce_coi"].apply(lambda x: f"{x:+,}"),
-    "CE LTP": view_df["ce_ltp"].apply(lambda x: f"₹{x:.2f}"),
-    "STRIKE": view_df["strike"].apply(lambda x: f"⭐ {x} (ATM)" if x == atm_strike else f"{x}"),
-    "PE LTP": view_df["pe_ltp"].apply(lambda x: f"₹{x:.2f}"),
-    "PE Chg OI": view_df["pe_coi"].apply(lambda x: f"{x:+,}"),
-    "PE OI": view_df["pe_oi"].apply(lambda x: f"{x:,}"),
-})
+oc_table = pd.DataFrame(
+    {
+        "CE OI": view_df["ce_oi"].apply(lambda x: f"{x:,}"),
+        "CE Chg OI": view_df["ce_coi"].apply(lambda x: f"{x:+,}"),
+        "CE LTP": view_df["ce_ltp"].apply(lambda x: f"₹{x:.2f}"),
+        "STRIKE": view_df["strike"].apply(lambda x: f"⭐ {x} (ATM)" if x == atm_strike else f"{x}"),
+        "PE LTP": view_df["pe_ltp"].apply(lambda x: f"₹{x:.2f}"),
+        "PE Chg OI": view_df["pe_coi"].apply(lambda x: f"{x:+,}"),
+        "PE OI": view_df["pe_oi"].apply(lambda x: f"{x:,}"),
+    }
+)
 
 st.dataframe(oc_table, use_container_width=True, hide_index=True, height=770)
