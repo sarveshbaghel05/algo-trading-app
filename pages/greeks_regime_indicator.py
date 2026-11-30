@@ -1,17 +1,18 @@
 import math
 from datetime import datetime
-import pytz
-import streamlit as st
+
 import pandas as pd
+import pytz
 import requests
+import streamlit as st
 
 from oi_base import (
+    compute_accurate_chg_oi,
     ensure_angel_session,
-    get_scrip_master_df,
+    get_exact_t_years,
     get_index_meta,
     get_live_expiry_info,
-    get_exact_t_years,
-    compute_accurate_chg_oi,
+    get_scrip_master_df,
 )
 
 
@@ -24,7 +25,6 @@ def _norm_pdf(x):
 
 
 def _implied_volatility(option_price, spot, strike, t_years, opt_type="CE"):
-    """असली लाइव LTP और बचे हुए सटीक समय से IV निकालना"""
     if option_price <= 0.5 or t_years <= 1e-6 or spot <= 0 or strike <= 0:
         return 0.14
 
@@ -64,12 +64,12 @@ def _calc_bs_greeks(spot, strike, t_years, iv, opt_type="CE"):
     if opt_type == "CE":
         delta = _norm_cdf(d1)
         annual_theta = (-(spot * pdf_d1 * iv_safe) / (2.0 * math.sqrt(t_safe))) - (
-            r * strike * math.exp(-r * t_safe) * _norm_cdf(d2)
+            r * strike * math.exp(-r * t_years) * _norm_cdf(d2)
         )
     else:
         delta = _norm_cdf(d1) - 1.0
         annual_theta = (-(spot * pdf_d1 * iv_safe) / (2.0 * math.sqrt(t_safe))) + (
-            r * strike * math.exp(-r * t_safe) * _norm_cdf(-d2)
+            r * strike * math.exp(-r * t_years) * _norm_cdf(-d2)
         )
 
     daily_theta = annual_theta / 365.0
@@ -83,14 +83,13 @@ def _calc_bs_greeks(spot, strike, t_years, iv, opt_type="CE"):
 
 
 def _calc_calibrated_gamma_iv_score(avg_gamma, spot_price, avg_iv_decimal):
-    """0-100 स्केल पर सटीक Gamma-IV स्कोर (सामान्य दिन: 20-45, तेज़ हलचल: 50-65, पैनिक: 68+)"""
     one_pct_move = spot_price * 0.01
     delta_shift_1pct = avg_gamma * one_pct_move
     raw_score = (delta_shift_1pct * 95.0) + (avg_iv_decimal * 65.0)
     return round(min(100.0, max(5.0, raw_score)), 1)
 
 
-@st.cache_data(ttl=8)
+@st.cache_data(ttl=12)
 def _fetch_real_angel_option_chain_raw(jwt_token, api_key, selected_idx):
     meta = get_index_meta(selected_idx)
     headers = {
@@ -171,24 +170,25 @@ def _fetch_real_angel_option_chain_raw(jwt_token, api_key, selected_idx):
             pe_tok = contract_map.get((st_val, "PE"), "")
             ce_q = fetched_map.get(ce_tok, {})
             pe_q = fetched_map.get(pe_tok, {})
-            rows.append({
-                "CE_TOKEN": ce_tok,
-                "PE_TOKEN": pe_tok,
-                "STRIKE": st_val,
-                "CALL LTP": float(ce_q.get("ltp", 0.0) or 0.0),
-                "PUT LTP": float(pe_q.get("ltp", 0.0) or 0.0),
-                "CALL OI": int(float(ce_q.get("opnInterest", 0) or 0)),
-                "PUT OI": int(float(pe_q.get("opnInterest", 0) or 0)),
-                "API_CALL_CHG": int(float(ce_q.get("netChangeOpenInterest", 0) or 0)),
-                "API_PUT_CHG": int(float(pe_q.get("netChangeOpenInterest", 0) or 0)),
-            })
+            rows.append(
+                {
+                    "CE_TOKEN": ce_tok,
+                    "PE_TOKEN": pe_tok,
+                    "STRIKE": st_val,
+                    "CALL LTP": float(ce_q.get("ltp", 0.0) or 0.0),
+                    "PUT LTP": float(pe_q.get("ltp", 0.0) or 0.0),
+                    "CALL OI": int(float(ce_q.get("opnInterest", 0) or 0)),
+                    "PUT OI": int(float(pe_q.get("opnInterest", 0) or 0)),
+                    "API_CALL_CHG": int(float(ce_q.get("netChangeOpenInterest", 0) or 0)),
+                    "API_PUT_CHG": int(float(pe_q.get("netChangeOpenInterest", 0) or 0)),
+                }
+            )
         return pd.DataFrame(rows), spot_price, exp_str, trading_dte
     except Exception:
         return None, spot_price, exp_str, trading_dte
 
 
 def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknown", oi_valid=True):
-    """सही Delta, Theta, Gamma-IV स्कोर (0-100) और सटीक OI से बाज़ार का निर्णय"""
     meta = get_index_meta(selected_idx)
     step = meta["step"]
     hedge_pts = meta["hedge"]
@@ -249,7 +249,6 @@ def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknow
     ce_g = _calc_bs_greeks(spot_price, atm_strike, t_years, ce_iv, "CE")
     pe_g = _calc_bs_greeks(spot_price, atm_strike, t_years, pe_iv, "PE")
 
-    # 1. Theta
     ce_theta_abs = round(abs(ce_g["theta"]), 2)
     pe_theta_abs = round(abs(pe_g["theta"]), 2)
     total_daily_theta = round(ce_theta_abs + pe_theta_abs, 2)
@@ -259,7 +258,6 @@ def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknow
         else f"🟡 सामान्य प्रीमियम गलन (कुल ₹{total_daily_theta}/दिन | Call: ₹{ce_theta_abs}, Put: ₹{pe_theta_abs})"
     )
 
-    # 2. Delta
     net_delta = round(ce_g["delta"] + pe_g["delta"], 3)
     abs_net_delta = abs(net_delta)
     if net_delta >= 0.06:
@@ -269,7 +267,6 @@ def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknow
     else:
         delta_detail = f"🟡 संतुलित बाज़ार (Net Delta: {net_delta:+} | Call: {ce_g['delta']}, Put: {pe_g['delta']})"
 
-    # 3. Gamma-IV (सही कैलिब्रेटेड 0-100 स्केल)
     one_pct_move = spot_price * 0.01
     delta_point_risk = max(1.0, abs_net_delta * one_pct_move)
     theta_delta_eff = round((total_daily_theta / delta_point_risk) * 10.0, 2)
@@ -286,17 +283,18 @@ def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknow
     else:
         gamma_detail = f"🟢 शांत और स्थिर बाज़ार ({gamma_iv_risk}/100 | Gamma: {avg_gamma}) — ऑप्शन सेलिंग के लिए सुरक्षित।"
 
-    # 4. OTM 3-Strike IV Skew
     up_3_df = full_df[(full_df["STRIKE"] > atm_strike) & (full_df["STRIKE"] <= atm_strike + 3 * step)]
     dn_3_df = full_df[(full_df["STRIKE"] < atm_strike) & (full_df["STRIKE"] >= atm_strike - 3 * step)]
 
     otm_ce_ivs = [
         _implied_volatility(float(r["CALL LTP"]), spot_price, int(r["STRIKE"]), t_years, "CE") * 100.0
-        for _, r in up_3_df.iterrows() if float(r["CALL LTP"]) > 0.5
+        for _, r in up_3_df.iterrows()
+        if float(r["CALL LTP"]) > 0.5
     ]
     otm_pe_ivs = [
         _implied_volatility(float(r["PUT LTP"]), spot_price, int(r["STRIKE"]), t_years, "PE") * 100.0
-        for _, r in dn_3_df.iterrows() if float(r["PUT LTP"]) > 0.5
+        for _, r in dn_3_df.iterrows()
+        if float(r["PUT LTP"]) > 0.5
     ]
     avg_otm_ce_iv = round(sum(otm_ce_ivs) / len(otm_ce_ivs), 2) if otm_ce_ivs else ce_g["iv_pct"]
     avg_otm_pe_iv = round(sum(otm_pe_ivs) / len(otm_pe_ivs), 2) if otm_pe_ivs else pe_g["iv_pct"]
@@ -309,7 +307,6 @@ def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknow
     else:
         iv_detail = f"🟡 Call व Put IV संतुलित हैं (OTM Call IV: {avg_otm_ce_iv}% | OTM Put IV: {avg_otm_pe_iv}%) — कोई घबराहट नहीं।"
 
-    # 5. असली Change in OI दिशा
     up_call_chg = int(up_3_df["CALL CHG OI"].sum()) if (oi_valid and not up_3_df.empty) else 0
     dn_put_chg = int(dn_3_df["PUT CHG OI"].sum()) if (oi_valid and not dn_3_df.empty) else 0
 
@@ -429,18 +426,22 @@ def evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str="Unknow
 def render_greeks_detail_box(selected_idx, spot_price, full_df, expiry_str="Unknown", oi_valid=True, oi_source=""):
     g_info = evaluate_greeks_regime(selected_idx, spot_price, full_df, expiry_str, oi_valid=oi_valid)
 
-    st.markdown(f"""
+    st.markdown(
+        f"""
     <div style="background: {g_info['bg_color']}; padding: 18px 20px; border-radius: 12px; border-left: 6px solid {g_info['border_color']}; color: white; margin-top: 10px; margin-bottom: 12px;">
         <div style="font-size: 13px; color: #cbd5e1; margin-bottom: 4px;">🧭 Greeks + OI बाज़ार का साफ़ फैसला ({selected_idx} | Expiry: {expiry_str})</div>
         <div style="font-size: 24px; font-weight: bold; margin-bottom: 6px;">{g_info['headline']}</div>
         <div style="font-size: 14px; color: #e2e8f0; margin-bottom: 8px;">{g_info['sub_headline']}</div>
         <div style="font-size: 15px; font-weight: bold; color: #fde047;">👉 {g_info['trade_plan']}</div>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
     chg_txt = (
         f"ऊपर 3 Call Chg OI: `{g_info['up_call_chg']:+,}` &nbsp;|&nbsp; नीचे 3 Put Chg OI: `{g_info['dn_put_chg']:+,}`"
-        if oi_valid else "`N/A (कल का क्लोज़ OI उपलब्ध नहीं)`"
+        if oi_valid
+        else "`N/A (कल का क्लोज़ OI उपलब्ध नहीं)`"
     )
     st.markdown(f"📊 **Change in OI ({oi_source}):** {chg_txt}")
     st.markdown("#### 🔍 चारों Greeks की अलग-अलग डिटेल रिपोर्ट:")
@@ -456,16 +457,26 @@ def render_greeks_detail_box(selected_idx, spot_price, full_df, expiry_str="Unkn
 
 
 def _run_standalone_page():
-    st.subheader("🧭 लाइव Greeks बाज़ार दिशा इंडिकेटर (100% Real Angel One Data)")
-    col_a, col_b = st.columns([3, 1])
+    st.subheader("🧭 लाइव Greeks बाज़ार दिशा इंडिकेटर (बटन दबाने पर ही डेटा आएगा)")
+    if "greeks_manual_loaded" not in st.session_state:
+        st.session_state["greeks_manual_loaded"] = False
+
+    col_a, col_b, col_c = st.columns([2.2, 1, 1])
     with col_a:
         sel = st.selectbox("इंडेक्स चुनें:", ["Nifty 50", "Bank Nifty", "Sensex"], key="standalone_greeks_idx")
     with col_b:
-        st.write("")
-        st.write("")
-        if st.button("🔄 डेटा रिफ्रेश करें", use_container_width=True):
+        if st.button("🔄 डेटा देखें / रिफ्रेश करें", type="primary", use_container_width=True):
+            st.session_state["greeks_manual_loaded"] = True
             st.cache_data.clear()
             st.rerun()
+    with col_c:
+        if st.button("⏹️ बंद रखें", use_container_width=True):
+            st.session_state["greeks_manual_loaded"] = False
+            st.rerun()
+
+    if not st.session_state["greeks_manual_loaded"]:
+        st.info("⏸️ यह इंडिकेटर अभी बंद/शांत है। सिग्नल और डेटा देखने के लिए **'डेटा देखें / रिफ्रेश करें'** बटन दबाएं।")
+        return
 
     jwt, akey = ensure_angel_session()
     if not jwt or not akey:
