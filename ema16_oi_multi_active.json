@@ -1,1 +1,38 @@
-{}
+{
+  "Sensex": {
+    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
+    "index": "Sensex",
+    "tf": "5m",
+    "direction": "BULLISH",
+    "strategy": "Bull Put (~39Δ)",
+    "summary": "Sell 83800 PE (Δ~0.39) / Buy 82300 PE",
+    "lots": 1,
+    "qty": 25,
+    "exch": "BFO",
+    "legs": [
+      {
+        "action": "BUY",
+        "strike": 82300,
+        "side": "PE",
+        "entry_ltp": 86.65,
+        "last_valid_ltp": 86.65,
+        "symbol": "SENSEX26D0382300PE",
+        "token": "822137",
+        "exch": "BFO"
+      },
+      {
+        "action": "SELL",
+        "strike": 83800,
+        "side": "PE",
+        "entry_ltp": 462.0,
+        "last_valid_ltp": 462.0,
+        "symbol": "SENSEX26D0383800PE",
+        "token": "822628",
+        "exch": "BFO"
+      }
+    ],
+    "entry_time": "10:21:20 AM",
+    "sl_rs": -1700.0,
+    "tsl_active": false
+  }
+}
