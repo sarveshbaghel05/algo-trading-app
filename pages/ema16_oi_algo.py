@@ -1,29 +1,30 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.graph_objects as go
-import requests
-import time
-import os
-import math
 import json
-from io import StringIO
+import math
+import os
+import time
 from datetime import datetime, timedelta
+from io import StringIO
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
 import pytz
+import requests
+import streamlit as st
 
 from oi_base import (
-    ensure_angel_session,
-    get_scrip_master_df,
-    get_index_meta,
-    get_live_expiry_info,
     build_backtest_dte_map,
     compute_accurate_chg_oi,
-    load_algo_settings,
-    update_algo_settings_batch,
-    is_strategy_traded_today,
-    mark_strategy_traded_today,
+    ensure_angel_session,
+    get_index_meta,
+    get_live_expiry_info,
+    get_scrip_master_df,
     gh_read_text,
     gh_write_text,
+    is_strategy_traded_today,
+    load_algo_settings,
+    mark_strategy_traded_today,
+    update_algo_settings_batch,
 )
 
 try:
@@ -33,6 +34,8 @@ except Exception:
 
 EMA_HISTORY_FILE = "ema16_oi_trades_history.csv"
 EMA_MULTI_ACTIVE_FILE = "ema16_oi_multi_active.json"
+_LAST_VALID_CANDLES = {}
+_LAST_VALID_OC = {}
 
 
 # ==========================================
@@ -58,7 +61,11 @@ def ema_load_history():
 def ema_save_history(hist_list):
     df = pd.DataFrame(hist_list)
     df.to_csv(EMA_HISTORY_FILE, index=False)
-    csv_text = df.to_csv(index=False) if not df.empty else "तारीख,मोड,इंडेक्स,टाइमफ्रेम,दिशा,स्प्रेड,लॉट,एंट्री समय,एग्जिट समय,कारण,लाभ / हानि (₹)\n"
+    csv_text = (
+        df.to_csv(index=False)
+        if not df.empty
+        else "तारीख,मोड,इंडेक्स,टाइमफ्रेम,दिशा,स्प्रेड,लॉट,एंट्री समय,एग्जिट समय,कारण,लाभ / हानि (₹)\n"
+    )
     gh_write_text(EMA_HISTORY_FILE, csv_text, "Update 16EMA OI trade history")
 
 
@@ -75,7 +82,11 @@ def ema_load_multi_active():
 
 
 def ema_save_multi_active(tr_map):
-    gh_write_text(EMA_MULTI_ACTIVE_FILE, json.dumps(tr_map or {}, ensure_ascii=False, indent=2), "Update 16EMA multi active trades")
+    gh_write_text(
+        EMA_MULTI_ACTIVE_FILE,
+        json.dumps(tr_map or {}, ensure_ascii=False, indent=2),
+        "Update 16EMA multi active trades",
+    )
 
 
 # ==========================================
@@ -88,7 +99,9 @@ def ema_send_tg(msg_text):
         if not token or not chat_id:
             return False
         url = f"https://api.telegram.org/bot{token}/sendMessage"
-        res = requests.post(url, json={"chat_id": chat_id, "text": msg_text, "parse_mode": "HTML"}, timeout=5).json()
+        res = requests.post(
+            url, json={"chat_id": chat_id, "text": msg_text, "parse_mode": "HTML"}, timeout=5
+        ).json()
         return bool(res.get("ok"))
     except Exception:
         return False
@@ -100,16 +113,29 @@ def ema_send_tg(msg_text):
 def ema_place_order(jwt, api_key, exch, symbol, token, side_act, qty):
     url = "https://apiconnect.angelone.in/rest/secure/angelbroking/order/v1/placeOrder"
     headers = {
-        "Authorization": f"Bearer {jwt}", "Content-Type": "application/json", "Accept": "application/json",
-        "X-UserType": "USER", "X-SourceID": "WEB",
-        "X-ClientLocalIP": "127.0.0.1", "X-ClientPublicIP": "127.0.0.1",
-        "X-MACAddress": "00:00:00:00:00:00", "X-PrivateKey": api_key.strip()
+        "Authorization": f"Bearer {jwt}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-ClientLocalIP": "127.0.0.1",
+        "X-ClientPublicIP": "127.0.0.1",
+        "X-MACAddress": "00:00:00:00:00:00",
+        "X-PrivateKey": api_key.strip(),
     }
     payload = {
-        "variety": "NORMAL", "tradingsymbol": symbol, "symboltoken": str(token),
-        "transactiontype": side_act, "exchange": exch, "ordertype": "MARKET",
-        "producttype": "INTRADAY", "duration": "DAY", "price": "0",
-        "squareoff": "0", "stoploss": "0", "quantity": str(qty)
+        "variety": "NORMAL",
+        "tradingsymbol": symbol,
+        "symboltoken": str(token),
+        "transactiontype": side_act,
+        "exchange": exch,
+        "ordertype": "MARKET",
+        "producttype": "INTRADAY",
+        "duration": "DAY",
+        "price": "0",
+        "squareoff": "0",
+        "stoploss": "0",
+        "quantity": str(qty),
     }
     last_err = "Rejected"
     for _ in range(3):
@@ -124,20 +150,27 @@ def ema_place_order(jwt, api_key, exch, symbol, token, side_act, qty):
     return False, last_err
 
 
-@st.cache_data(ttl=5)
+@st.cache_data(ttl=8)
 def ema_get_live_ltp(jwt, api_key, exch, tokens_tup):
     url = "https://apiconnect.angelone.in/rest/secure/angelbroking/market/v1/quote/"
     headers = {
-        "Authorization": f"Bearer {jwt}", "Content-Type": "application/json", "Accept": "application/json",
-        "X-UserType": "USER", "X-SourceID": "WEB",
-        "X-ClientLocalIP": "127.0.0.1", "X-ClientPublicIP": "127.0.0.1",
-        "X-MACAddress": "00:00:00:00:00:00", "X-PrivateKey": api_key.strip()
+        "Authorization": f"Bearer {jwt}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-ClientLocalIP": "127.0.0.1",
+        "X-ClientPublicIP": "127.0.0.1",
+        "X-MACAddress": "00:00:00:00:00:00",
+        "X-PrivateKey": api_key.strip(),
     }
     valid = [str(t) for t in tokens_tup if str(t) and str(t) != "0"]
     if not valid:
         return {}
     try:
-        res = requests.post(url, json={"mode": "LTP", "exchangeTokens": {exch: valid}}, headers=headers, timeout=5).json()
+        res = requests.post(
+            url, json={"mode": "LTP", "exchangeTokens": {exch: valid}}, headers=headers, timeout=5
+        ).json()
         if res.get("status"):
             return {str(x["symbolToken"]): float(x["ltp"]) for x in res["data"]["fetched"]}
     except Exception:
@@ -145,8 +178,8 @@ def ema_get_live_ltp(jwt, api_key, exch, tokens_tup):
     return {}
 
 
-@st.cache_data(ttl=30)
-def ema_fetch_intraday_candles(jwt, api_key, selected_idx, tf_mins, days_back=5):
+@st.cache_data(ttl=25)
+def _ema_fetch_candles_cached(jwt, api_key, selected_idx, tf_mins, days_back):
     if not jwt or not api_key:
         return pd.DataFrame()
     meta = get_index_meta(selected_idx)
@@ -154,10 +187,15 @@ def ema_fetch_intraday_candles(jwt, api_key, selected_idx, tf_mins, days_back=5)
     now_ist = datetime.now(ist)
 
     headers = {
-        "Authorization": f"Bearer {jwt}", "Content-Type": "application/json", "Accept": "application/json",
-        "X-UserType": "USER", "X-SourceID": "WEB",
-        "X-ClientLocalIP": "127.0.0.1", "X-ClientPublicIP": "127.0.0.1",
-        "X-MACAddress": "00:00:00:00:00:00", "X-PrivateKey": api_key.strip()
+        "Authorization": f"Bearer {jwt}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-ClientLocalIP": "127.0.0.1",
+        "X-ClientPublicIP": "127.0.0.1",
+        "X-MACAddress": "00:00:00:00:00:00",
+        "X-PrivateKey": api_key.strip(),
     }
     hist_url = "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData"
 
@@ -180,7 +218,7 @@ def ema_fetch_intraday_candles(jwt, api_key, selected_idx, tf_mins, days_back=5)
             "symboltoken": meta["token"],
             "interval": api_interval,
             "fromdate": start_dt.strftime("%Y-%m-%d 09:15"),
-            "todate": end_dt.strftime("%Y-%m-%d 15:30")
+            "todate": end_dt.strftime("%Y-%m-%d 15:30"),
         }
         try:
             res = requests.post(hist_url, json=payload, headers=headers, timeout=15).json()
@@ -205,13 +243,11 @@ def ema_fetch_intraday_candles(jwt, api_key, selected_idx, tf_mins, days_back=5)
 
     if api_interval == "ONE_MINUTE":
         rule_str = f"{tf_mins}min"
-        resampled = df_raw.resample(rule_str, offset="15min").agg({
-            "Open": "first",
-            "High": "max",
-            "Low": "min",
-            "Close": "last",
-            "Volume": "sum"
-        }).dropna(subset=["Open", "Close"])
+        resampled = (
+            df_raw.resample(rule_str, offset="15min")
+            .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"})
+            .dropna(subset=["Open", "Close"])
+        )
     else:
         resampled = df_raw.copy()
 
@@ -219,19 +255,40 @@ def ema_fetch_intraday_candles(jwt, api_key, selected_idx, tf_mins, days_back=5)
     return resampled
 
 
-@st.cache_data(ttl=8)
-def ema_fetch_live_oc(jwt, api_key, selected_idx):
+def ema_fetch_intraday_candles(jwt, api_key, selected_idx, tf_mins, days_back=5):
+    cache_k = f"{selected_idx}_{tf_mins}_{days_back}"
+    fresh_df = _ema_fetch_candles_cached(jwt, api_key, selected_idx, tf_mins, days_back)
+    if fresh_df is not None and not fresh_df.empty:
+        _LAST_VALID_CANDLES[cache_k] = fresh_df.copy()
+        return fresh_df
+    if cache_k in _LAST_VALID_CANDLES and not _LAST_VALID_CANDLES[cache_k].empty:
+        return _LAST_VALID_CANDLES[cache_k].copy()
+    return pd.DataFrame()
+
+
+@st.cache_data(ttl=10)
+def _ema_fetch_live_oc_cached(jwt, api_key, selected_idx):
     meta = get_index_meta(selected_idx)
     headers = {
-        "Authorization": f"Bearer {jwt}", "Content-Type": "application/json", "Accept": "application/json",
-        "X-UserType": "USER", "X-SourceID": "WEB",
-        "X-ClientLocalIP": "127.0.0.1", "X-ClientPublicIP": "127.0.0.1",
-        "X-MACAddress": "00:00:00:00:00:00", "X-PrivateKey": api_key.strip()
+        "Authorization": f"Bearer {jwt}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-ClientLocalIP": "127.0.0.1",
+        "X-ClientPublicIP": "127.0.0.1",
+        "X-MACAddress": "00:00:00:00:00:00",
+        "X-PrivateKey": api_key.strip(),
     }
     quote_url = "https://apiconnect.angelone.in/rest/secure/angelbroking/market/v1/quote/"
 
     try:
-        sp_res = requests.post(quote_url, json={"mode": "LTP", "exchangeTokens": {meta["exch"]: [meta["token"]]}}, headers=headers, timeout=5).json()
+        sp_res = requests.post(
+            quote_url,
+            json={"mode": "LTP", "exchangeTokens": {meta["exch"]: [meta["token"]]}},
+            headers=headers,
+            timeout=5,
+        ).json()
         if not sp_res.get("status"):
             return None, None, "Unknown", 1, {}, False, "N/A", "Spot Error"
         spot_price = float(sp_res["data"]["fetched"][0]["ltp"])
@@ -246,9 +303,9 @@ def ema_fetch_live_oc(jwt, api_key, selected_idx):
 
     master_df = get_scrip_master_df()
     opt_df = master_df[
-        (master_df["name"] == meta["name"]) &
-        (master_df["exch_seg"] == meta["opt_exch"]) &
-        (master_df["instrumenttype"] == "OPTIDX")
+        (master_df["name"] == meta["name"])
+        & (master_df["exch_seg"] == meta["opt_exch"])
+        & (master_df["instrumenttype"] == "OPTIDX")
     ].copy()
     opt_df["expiry_dt"] = pd.to_datetime(opt_df["expiry"], format="%d%b%Y", errors="coerce")
     opt_df = opt_df.dropna(subset=["expiry_dt"])
@@ -263,15 +320,24 @@ def ema_fetch_live_oc(jwt, api_key, selected_idx):
         return None, spot_price, exp_str, trading_dte, {}, False, "N/A", "Tokens Empty"
 
     contract_map = {
-        (int(r["clean_strike"]), r["opt_type"]): {"symbol": r["symbol"], "token": str(r["token"]), "exch": meta["opt_exch"]}
+        (int(r["clean_strike"]), r["opt_type"]): {
+            "symbol": r["symbol"],
+            "token": str(r["token"]),
+            "exch": meta["opt_exch"],
+        }
         for _, r in target_df.iterrows()
     }
 
     fetched_map = {}
     for i in range(0, len(tokens), 50):
-        batch = tokens[i:i+50]
+        batch = tokens[i : i + 50]
         try:
-            q_res = requests.post(quote_url, json={"mode": "FULL", "exchangeTokens": {meta["opt_exch"]: batch}}, headers=headers, timeout=5).json()
+            q_res = requests.post(
+                quote_url,
+                json={"mode": "FULL", "exchangeTokens": {meta["opt_exch"]: batch}},
+                headers=headers,
+                timeout=5,
+            ).json()
             if q_res.get("status") and q_res.get("data", {}).get("fetched"):
                 for item in q_res["data"]["fetched"]:
                     fetched_map[str(item["symbolToken"])] = item
@@ -287,21 +353,34 @@ def ema_fetch_live_oc(jwt, api_key, selected_idx):
         pe_tok = contract_map.get((k, "PE"), {}).get("token", "")
         ce_q = fetched_map.get(ce_tok, {})
         pe_q = fetched_map.get(pe_tok, {})
-        raw_rows.append({
-            "CE_TOKEN": ce_tok,
-            "PE_TOKEN": pe_tok,
-            "STRIKE": k,
-            "CALL LTP": float(ce_q.get("ltp", 0.0) or 0.0),
-            "PUT LTP": float(pe_q.get("ltp", 0.0) or 0.0),
-            "CALL OI": int(float(ce_q.get("opnInterest", 0) or 0)),
-            "PUT OI": int(float(pe_q.get("opnInterest", 0) or 0)),
-            "API_CALL_CHG": int(float(ce_q.get("netChangeOpenInterest", 0) or 0)),
-            "API_PUT_CHG": int(float(pe_q.get("netChangeOpenInterest", 0) or 0)),
-            "DTE": max(0.2, float(trading_dte)),
-        })
+        raw_rows.append(
+            {
+                "CE_TOKEN": ce_tok,
+                "PE_TOKEN": pe_tok,
+                "STRIKE": k,
+                "CALL LTP": float(ce_q.get("ltp", 0.0) or 0.0),
+                "PUT LTP": float(pe_q.get("ltp", 0.0) or 0.0),
+                "CALL OI": int(float(ce_q.get("opnInterest", 0) or 0)),
+                "PUT OI": int(float(pe_q.get("opnInterest", 0) or 0)),
+                "API_CALL_CHG": int(float(ce_q.get("netChangeOpenInterest", 0) or 0)),
+                "API_PUT_CHG": int(float(pe_q.get("netChangeOpenInterest", 0) or 0)),
+                "DTE": max(0.2, float(trading_dte)),
+            }
+        )
 
     df_acc, oi_valid, oi_source = compute_accurate_chg_oi(selected_idx, pd.DataFrame(raw_rows))
     return df_acc, spot_price, exp_str, trading_dte, contract_map, oi_valid, oi_source, None
+
+
+def ema_fetch_live_oc(jwt, api_key, selected_idx):
+    res = _ema_fetch_live_oc_cached(jwt, api_key, selected_idx)
+    df_acc, spot_price, exp_str, trading_dte, contract_map, oi_valid, oi_source, oc_err = res
+    if df_acc is not None and not df_acc.empty and spot_price:
+        _LAST_VALID_OC[selected_idx] = res
+        return res
+    if selected_idx in _LAST_VALID_OC:
+        return _LAST_VALID_OC[selected_idx]
+    return res
 
 
 # ==========================================
@@ -383,7 +462,7 @@ def pick_40_delta_spread(direction, selected_idx, spot_price, full_df):
 
     legs = [
         {"action": "BUY", "strike": hedge_strike, "side": side, "entry_ltp": buy_ltp},
-        {"action": "SELL", "strike": best_strike, "side": side, "entry_ltp": sell_ltp}
+        {"action": "SELL", "strike": best_strike, "side": side, "entry_ltp": sell_ltp},
     ]
     strat_name = f"{'Bull Put' if side == 'PE' else 'Bear Call'} (~{int(best_delta*100)}Δ)"
     summary = f"Sell {best_strike} {side} (Δ~{best_delta}) / Buy {hedge_strike} {side}"
@@ -400,8 +479,12 @@ def evaluate_ema16_oi_setup(candle_df, spot_price, full_oc_df, selected_idx, tf_
 
     if full_oc_df is None or full_oc_df.empty or not oi_valid:
         return {
-            "signal": "WAIT", "oi_bias": "N/A", "call_chg_3": 0, "put_chg_3": 0,
-            "reason": "कल का क्लोज़िंग OI उपलब्ध नहीं — सिग्नल होल्ड पर है।", "touch_info": None
+            "signal": "WAIT",
+            "oi_bias": "N/A",
+            "call_chg_3": 0,
+            "put_chg_3": 0,
+            "reason": "कल का क्लोज़िंग OI उपलब्ध नहीं — सिग्नल होल्ड पर है।",
+            "touch_info": None,
         }
 
     up_3 = full_oc_df[(full_oc_df["STRIKE"] > atm) & (full_oc_df["STRIKE"] <= atm + 3 * step)]
@@ -418,8 +501,12 @@ def evaluate_ema16_oi_setup(candle_df, spot_price, full_oc_df, selected_idx, tf_
 
     if candle_df is None or candle_df.empty:
         return {
-            "signal": "WAIT", "oi_bias": oi_bias, "call_chg_3": call_chg_3, "put_chg_3": put_chg_3,
-            "reason": "स्पॉट कैंडल डेटा लोड हो रहा है...", "touch_info": None
+            "signal": "WAIT",
+            "oi_bias": oi_bias,
+            "call_chg_3": call_chg_3,
+            "put_chg_3": put_chg_3,
+            "reason": "स्पॉट कैंडल डेटा लोड हो रहा है...",
+            "touch_info": None,
         }
 
     ist = pytz.timezone("Asia/Kolkata")
@@ -434,8 +521,12 @@ def evaluate_ema16_oi_setup(candle_df, spot_price, full_oc_df, selected_idx, tf_
     work_df = today_df if len(today_df) >= 4 else closed_df.tail(20)
     if len(work_df) < 4:
         return {
-            "signal": "WAIT", "oi_bias": oi_bias, "call_chg_3": call_chg_3, "put_chg_3": put_chg_3,
-            "reason": "पर्याप्त बंद कैंडल्स का इंतज़ार हो रहा है...", "touch_info": None
+            "signal": "WAIT",
+            "oi_bias": oi_bias,
+            "call_chg_3": call_chg_3,
+            "put_chg_3": put_chg_3,
+            "reason": "पर्याप्त बंद कैंडल्स का इंतज़ार हो रहा है...",
+            "touch_info": None,
         }
 
     latest_bar = work_df.iloc[-1]
@@ -449,9 +540,16 @@ def evaluate_ema16_oi_setup(candle_df, spot_price, full_oc_df, selected_idx, tf_
             touched_ema = (t_bar["Low"] <= t_bar["EMA16"]) and (t_bar["High"] > t_bar["EMA16"])
             if touched_ema and latest_bar["Close"] > t_bar["High"]:
                 return {
-                    "signal": "BULLISH", "oi_bias": oi_bias, "call_chg_3": call_chg_3, "put_chg_3": put_chg_3,
+                    "signal": "BULLISH",
+                    "oi_bias": oi_bias,
+                    "call_chg_3": call_chg_3,
+                    "put_chg_3": put_chg_3,
                     "reason": f"✅ BULLISH ENTRY! {t_time} कैंडल ने 16 EMA ({t_bar['EMA16']:.1f}) टच किया और {latest_time} कैंडल ऊपर Close ({latest_bar['Close']:.1f}) हुई!",
-                    "touch_info": {"touch_time": t_time, "touch_high": t_bar["High"], "close_px": latest_bar["Close"]}
+                    "touch_info": {
+                        "touch_time": t_time,
+                        "touch_high": t_bar["High"],
+                        "close_px": latest_bar["Close"],
+                    },
                 }
 
     if oi_bias == "BEARISH":
@@ -461,22 +559,34 @@ def evaluate_ema16_oi_setup(candle_df, spot_price, full_oc_df, selected_idx, tf_
             touched_ema = (t_bar["High"] >= t_bar["EMA16"]) and (t_bar["Low"] < t_bar["EMA16"])
             if touched_ema and latest_bar["Close"] < t_bar["Low"]:
                 return {
-                    "signal": "BEARISH", "oi_bias": oi_bias, "call_chg_3": call_chg_3, "put_chg_3": put_chg_3,
+                    "signal": "BEARISH",
+                    "oi_bias": oi_bias,
+                    "call_chg_3": call_chg_3,
+                    "put_chg_3": put_chg_3,
                     "reason": f"🔴 BEARISH ENTRY! {t_time} कैंडल ने 16 EMA ({t_bar['EMA16']:.1f}) टच किया और {latest_time} कैंडल नीचे Close ({latest_bar['Close']:.1f}) हुई!",
-                    "touch_info": {"touch_time": t_time, "touch_low": t_bar["Low"], "close_px": latest_bar["Close"]}
+                    "touch_info": {
+                        "touch_time": t_time,
+                        "touch_low": t_bar["Low"],
+                        "close_px": latest_bar["Close"],
+                    },
                 }
 
     return {
-        "signal": "WAIT", "oi_bias": oi_bias, "call_chg_3": call_chg_3, "put_chg_3": put_chg_3,
+        "signal": "WAIT",
+        "oi_bias": oi_bias,
+        "call_chg_3": call_chg_3,
+        "put_chg_3": put_chg_3,
         "reason": f"इंतज़ार: OI दिशा = {oi_bias} | 16 EMA टच और कैंडल क्लोज़ कन्फर्मेशन की प्रतीक्षा है।",
-        "touch_info": None
+        "touch_info": None,
     }
 
 
 # ==========================================
 # Multi-Index Trade Entry & Exit
 # ==========================================
-def ema_execute_entry(mode, selected_idx, tf_mins, direction, strat_name, summary, legs, lots, lot_qty, contract_map, trigger_src):
+def ema_execute_entry(
+    mode, selected_idx, tf_mins, direction, strat_name, summary, legs, lots, lot_qty, contract_map, trigger_src
+):
     ist = pytz.timezone("Asia/Kolkata")
     now_str = datetime.now(ist).strftime("%I:%M:%S %p")
     total_qty = lots * lot_qty
@@ -488,11 +598,18 @@ def ema_execute_entry(mode, selected_idx, tf_mins, direction, strat_name, summar
     enriched = []
     for lg in legs:
         c_info = contract_map.get((lg["strike"], lg["side"]), {"symbol": "", "token": "0", "exch": exch})
-        enriched.append({
-            "action": lg["action"], "strike": lg["strike"], "side": lg["side"],
-            "entry_ltp": lg["entry_ltp"], "last_valid_ltp": lg["entry_ltp"],
-            "symbol": c_info["symbol"], "token": c_info["token"], "exch": c_info["exch"]
-        })
+        enriched.append(
+            {
+                "action": lg["action"],
+                "strike": lg["strike"],
+                "side": lg["side"],
+                "entry_ltp": lg["entry_ltp"],
+                "last_valid_ltp": lg["entry_ltp"],
+                "symbol": c_info["symbol"],
+                "token": c_info["token"],
+                "exch": c_info["exch"],
+            }
+        )
     ordered = [x for x in enriched if x["action"] == "BUY"] + [x for x in enriched if x["action"] == "SELL"]
 
     if "LIVE ALGO" in mode:
@@ -506,16 +623,33 @@ def ema_execute_entry(mode, selected_idx, tf_mins, direction, strat_name, summar
             ok, msg = ema_place_order(jwt, akey, lg["exch"], lg["symbol"], lg["token"], lg["action"], total_qty)
             if not ok:
                 for prev in reversed(done):
-                    ema_place_order(jwt, akey, prev["exch"], prev["symbol"], prev["token"], "SELL" if prev["action"] == "BUY" else "BUY", total_qty)
+                    ema_place_order(
+                        jwt,
+                        akey,
+                        prev["exch"],
+                        prev["symbol"],
+                        prev["token"],
+                        "SELL" if prev["action"] == "BUY" else "BUY",
+                        total_qty,
+                    )
                 return False, f"ऑर्डर विफल ({lg['symbol']}): {msg}"
             done.append(lg)
             time.sleep(0.35)
 
     new_tr = {
-        "mode": mode, "index": selected_idx, "tf": f"{tf_mins}m",
-        "direction": direction, "strategy": strat_name, "summary": summary,
-        "lots": lots, "qty": total_qty, "exch": exch, "legs": ordered,
-        "entry_time": now_str, "sl_rs": -1700.0 * lots, "tsl_active": False
+        "mode": mode,
+        "index": selected_idx,
+        "tf": f"{tf_mins}m",
+        "direction": direction,
+        "strategy": strat_name,
+        "summary": summary,
+        "lots": lots,
+        "qty": total_qty,
+        "exch": exch,
+        "legs": ordered,
+        "entry_time": now_str,
+        "sl_rs": -1700.0 * lots,
+        "tsl_active": False,
     }
     ema_map = st.session_state.get("ema_multi_active", ema_load_multi_active())
     ema_map[selected_idx] = new_tr
@@ -570,12 +704,22 @@ def ema_close_index_trade(idx_name, curr_ltp_map, reason):
 
     mode_short = "Paper" if "PAPER" in tr["mode"] else "LIVE"
     hist = st.session_state.get("ema_trade_history", ema_load_history())
-    hist.insert(0, {
-        "तारीख": today_str, "मोड": mode_short, "इंडेक्स": idx_name,
-        "टाइमफ्रेम": tr.get("tf", "5m"), "दिशा": tr.get("direction", "-"),
-        "स्प्रेड": tr["summary"], "लॉट": tr["lots"], "एंट्री समय": tr["entry_time"],
-        "एग्जिट समय": exit_time, "कारण": reason, "लाभ / हानि (₹)": pnl_rs
-    })
+    hist.insert(
+        0,
+        {
+            "तारीख": today_str,
+            "मोड": mode_short,
+            "इंडेक्स": idx_name,
+            "टाइमफ्रेम": tr.get("tf", "5m"),
+            "दिशा": tr.get("direction", "-"),
+            "स्प्रेड": tr["summary"],
+            "लॉट": tr["lots"],
+            "एंट्री समय": tr["entry_time"],
+            "एग्जिट समय": exit_time,
+            "कारण": reason,
+            "लाभ / हानि (₹)": pnl_rs,
+        },
+    )
     st.session_state["ema_trade_history"] = hist
     ema_save_history(hist)
     del ema_map[idx_name]
@@ -595,15 +739,23 @@ def ema_close_index_trade(idx_name, curr_ltp_map, reason):
 if "ema_trade_history" not in st.session_state:
     st.session_state["ema_trade_history"] = ema_load_history()
 if "ema_paper_capital" not in st.session_state:
-    pnl_sum = sum(float(x.get("लाभ / हानि (₹)", 0)) for x in st.session_state["ema_trade_history"] if x.get("मोड") == "Paper")
+    pnl_sum = sum(
+        float(x.get("लाभ / हानि (₹)", 0))
+        for x in st.session_state["ema_trade_history"]
+        if x.get("मोड") == "Paper"
+    )
     st.session_state["ema_paper_capital"] = 200000.0 + pnl_sum
 if "ema_multi_active" not in st.session_state:
     st.session_state["ema_multi_active"] = ema_load_multi_active()
 
 st.title("📈 16 EMA Pullback + ATM±3 OI एल्गो (Nifty + Sensex एक साथ)")
-st.caption("सुबह 9:45 से 12:00 PM | Nifty 50 और Sensex दोनों में अलग-अलग 40Δ स्प्रेड, SL ₹1,700, TSL +₹200 और 2:59 PM Square-Off")
+st.caption(
+    "सुबह 9:45 से 12:00 PM | Nifty 50 और Sensex दोनों में अलग-अलग 40Δ स्प्रेड, SL ₹1,700, TSL +₹200 और 2:59 PM Square-Off"
+)
 
-tab_live, tab_bt = st.tabs(["🤖 Live / Paper ऑटो एल्गो + 16 EMA चार्ट", "📊 16 EMA + OI बैकटेस्ट (सही DTE व Lot Size)"])
+tab_live, tab_bt = st.tabs(
+    ["🤖 Live / Paper ऑटो एल्गो + 16 EMA चार्ट", "📊 16 EMA + OI बैकटेस्ट (सही DTE व Lot Size)"]
+)
 
 with tab_live:
     cfg_ema = load_algo_settings()
@@ -613,14 +765,21 @@ with tab_live:
             "ट्रेडिंग मोड:",
             ["🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)", "🔴 LIVE ALGO (असली पैसा)"],
             horizontal=True,
-            key="ema_mode_sel"
+            key="ema_mode_sel",
         )
     with c2:
         ema_idx = st.selectbox("चार्ट पर देखें:", ["Nifty 50", "Sensex"], key="ema_idx_sel")
     with c3:
-        ema_tf_label = st.selectbox("कैंडल टाइमफ्रेम", ["5 Minute", "3 Minute"], index=(0 if int(cfg_ema.get("ema_tf", 5)) == 5 else 1), key="ema_tf_sel")
+        ema_tf_label = st.selectbox(
+            "कैंडल टाइमफ्रेम",
+            ["5 Minute", "3 Minute"],
+            index=(0 if int(cfg_ema.get("ema_tf", 5)) == 5 else 1),
+            key="ema_tf_sel",
+        )
     with c4:
-        ema_lots = st.number_input("लॉट (Lots)", min_value=1, max_value=25, value=int(cfg_ema.get("ema_lots", 1)), key="ema_lots_sel")
+        ema_lots = st.number_input(
+            "लॉट (Lots)", min_value=1, max_value=25, value=int(cfg_ema.get("ema_lots", 1)), key="ema_lots_sel"
+        )
 
     tf_mins = 5 if "5" in ema_tf_label else 3
 
@@ -634,24 +793,28 @@ with tab_live:
         auto_arm = st.toggle(
             "🤖 ऑटो-एंट्री चालू रखें (9:45 AM – 12:00 PM)",
             value=bool(cfg_ema.get("ema_auto_arm")),
-            key="ema_auto_arm_widget"
+            key="ema_auto_arm_widget",
         )
     with t_auto2:
         ema_target_idxs = st.multiselect(
             "किन इंडेक्स में एक साथ ऑटो-ट्रेड चले:",
             ["Nifty 50", "Sensex"],
             default=cfg_ema.get("ema_indices", ["Nifty 50", "Sensex"]),
-            key="ema_target_idxs_w"
+            key="ema_target_idxs_w",
         )
 
-    update_algo_settings_batch({
-        "ema_auto_arm": auto_arm,
-        "ema_indices": ema_target_idxs or ["Nifty 50"],
-        "ema_tf": tf_mins,
-        "ema_lots": int(ema_lots),
-    })
+    update_algo_settings_batch(
+        {
+            "ema_auto_arm": auto_arm,
+            "ema_indices": ema_target_idxs or ["Nifty 50"],
+            "ema_tf": tf_mins,
+            "ema_lots": int(ema_lots),
+        }
+    )
 
-    st.info(f"💰 **पेपर बैलेंस:** `₹{st.session_state['ema_paper_capital']:,.0f}` | 🛑 **SL:** `-₹{1700*ema_lots:,}/Index` | 🎯 **TSL:** `+₹{200*ema_lots:,}`")
+    st.info(
+        f"💰 **पेपर बैलेंस:** `₹{st.session_state['ema_paper_capital']:,.0f}` | 🛑 **SL:** `-₹{1700*ema_lots:,}/Index` | 🎯 **TSL:** `+₹{200*ema_lots:,}`"
+    )
 
     @st.fragment(run_every=10)
     def render_ema16_live(mode_sel, selected_idx, tf_m, lots_cnt, is_unlocked, is_armed, target_indices):
@@ -693,11 +856,15 @@ with tab_live:
                     tr["tsl_active"] = True
                     tr["sl_rs"] = 200.0 * lots_tr
                     ema_save_multi_active(ema_map)
-                    ema_send_tg(f"🔒 <b>16 EMA TSL LOCKED ({idx_k})!</b> SL अब +₹{int(200*lots_tr):,} पर सुरक्षित है।")
+                    ema_send_tg(
+                        f"🔒 <b>16 EMA TSL LOCKED ({idx_k})!</b> SL अब +₹{int(200*lots_tr):,} पर सुरक्षित है।"
+                    )
 
                 cur_sl_rs = float(tr.get("sl_rs", -1700.0 * lots_tr))
                 if live_pnl_rs <= cur_sl_rs:
-                    if ema_close_index_trade(idx_k, curr_px_map, "TSL Hit 🔒" if tr.get("tsl_active") else "Initial SL Hit 🛑"):
+                    if ema_close_index_trade(
+                        idx_k, curr_px_map, "TSL Hit 🔒" if tr.get("tsl_active") else "Initial SL Hit 🛑"
+                    ):
                         st.rerun()
                 elif curr_mins >= (14 * 60 + 59):
                     if ema_close_index_trade(idx_k, curr_px_map, "2:59 PM Auto Square-Off ⏰"):
@@ -726,8 +893,17 @@ with tab_live:
                         if "PAPER" in mode_sel or is_unlocked:
                             sn, ss, pl, _ = pick_40_delta_spread(t_setup["signal"], t_idx, t_sp, t_oc)
                             ok_e, _ = ema_execute_entry(
-                                mode_sel, t_idx, tf_m, t_setup["signal"], sn, ss, pl,
-                                lots_cnt, t_meta["lot"], t_cmap, f"Auto 16-EMA ({tf_m}m)"
+                                mode_sel,
+                                t_idx,
+                                tf_m,
+                                t_setup["signal"],
+                                sn,
+                                ss,
+                                pl,
+                                lots_cnt,
+                                t_meta["lot"],
+                                t_cmap,
+                                f"Auto 16-EMA ({tf_m}m)",
                             )
                             if ok_e:
                                 mark_strategy_traded_today("ema", today_str, t_idx)
@@ -740,42 +916,93 @@ with tab_live:
             jwt, akey, selected_idx
         )
         if full_oc_df is None or full_oc_df.empty or not spot_price:
-            st.error(f"⚠️ लाइव ऑप्शन चेन डेटा रुका हुआ है ({oc_err or 'OC Empty'})")
+            st.warning(f"⏳ लाइव ऑप्शन चेन डेटा अपडेट हो रहा है ({oc_err or 'प्रतीक्षा'}) — कृपया अगले 10 सेकंड देखें।")
             return
 
         setup = evaluate_ema16_oi_setup(candle_df, spot_price, full_oc_df, selected_idx, tf_m, oi_valid=oi_valid)
         oi_bias = setup["oi_bias"]
         call_chg_3 = setup["call_chg_3"]
         put_chg_3 = setup["put_chg_3"]
-        preview_dir = setup["signal"] if setup["signal"] in ["BULLISH", "BEARISH"] else (oi_bias if oi_bias in ["BULLISH", "BEARISH"] else "BULLISH")
+        preview_dir = (
+            setup["signal"]
+            if setup["signal"] in ["BULLISH", "BEARISH"]
+            else (oi_bias if oi_bias in ["BULLISH", "BEARISH"] else "BULLISH")
+        )
         s_name, s_sum, p_legs, net_cr = pick_40_delta_spread(preview_dir, selected_idx, spot_price, full_oc_df)
 
-        bg_c = "linear-gradient(90deg, #064e3b, #022c22)" if setup["signal"] == "BULLISH" else ("linear-gradient(90deg, #7f1d1d, #450a0a)" if setup["signal"] == "BEARISH" else "linear-gradient(90deg, #1e293b, #0f172a)")
+        bg_c = (
+            "linear-gradient(90deg, #064e3b, #022c22)"
+            if setup["signal"] == "BULLISH"
+            else (
+                "linear-gradient(90deg, #7f1d1d, #450a0a)"
+                if setup["signal"] == "BEARISH"
+                else "linear-gradient(90deg, #1e293b, #0f172a)"
+            )
+        )
         bd_c = "#10b981" if setup["signal"] == "BULLISH" else ("#ef4444" if setup["signal"] == "BEARISH" else "#f59e0b")
-        oi_line = f"नीचे 3 Put Chg OI = <b>{put_chg_3:+,}</b> vs ऊपर 3 Call Chg OI = <b>{call_chg_3:+,}</b> ➔ <b>{oi_bias}</b>" if oi_valid else "<b>N/A (कल का क्लोज़िंग OI उपलब्ध नहीं)</b>"
+        oi_line = (
+            f"नीचे 3 Put Chg OI = <b>{put_chg_3:+,}</b> vs ऊपर 3 Call Chg OI = <b>{call_chg_3:+,}</b> ➔ <b>{oi_bias}</b>"
+            if oi_valid
+            else "<b>N/A (कल का क्लोज़िंग OI उपलब्ध नहीं)</b>"
+        )
 
-        st.markdown(f"""
+        st.markdown(
+            f"""
         <div style="background:{bg_c}; padding:16px 20px; border-radius:12px; border-left:6px solid {bd_c}; color:white; margin-bottom:12px;">
             <div style="font-size:13px; color:#e2e8f0;">⏱️ {now_str} | 📍 {selected_idx} Spot: <b>{spot_price:,.2f}</b> | 📅 Expiry: <b>{exp_str} ({trading_dte} DTE)</b> | 📦 Lot: <b>{lot_qty}</b></div>
             <div style="font-size:14px; margin-top:6px;">📊 <b>ATM±3 Change in OI ({oi_source}):</b> {oi_line}</div>
             <div style="font-size:17px; font-weight:bold; color:#fde047; margin:6px 0;">{setup['reason']}</div>
             <div style="font-size:14px;">🎯 <b>40-Delta सेटअप ({preview_dir}):</b> {s_sum} | 🛡️ हेज: <b>{hedge_pts} pts</b> | नेट क्रेडिट: <b>₹{round(net_cr*lot_qty*lots_cnt):,}</b></div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
         if selected_idx not in ema_map:
             b1, b2 = st.columns(2)
             with b1:
                 bul_name, bul_sum, bul_legs, _ = pick_40_delta_spread("BULLISH", selected_idx, spot_price, full_oc_df)
-                if st.button(f"🟢 मैनुअल {selected_idx} BULLISH ({bul_sum})", disabled=("LIVE ALGO" in mode_sel and not is_unlocked), use_container_width=True):
-                    ok, msg = ema_execute_entry(mode_sel, selected_idx, tf_m, "BULLISH", bul_name, bul_sum, bul_legs, lots_cnt, lot_qty, contract_map, "Manual")
+                if st.button(
+                    f"🟢 मैनुअल {selected_idx} BULLISH ({bul_sum})",
+                    disabled=("LIVE ALGO" in mode_sel and not is_unlocked),
+                    use_container_width=True,
+                ):
+                    ok, msg = ema_execute_entry(
+                        mode_sel,
+                        selected_idx,
+                        tf_m,
+                        "BULLISH",
+                        bul_name,
+                        bul_sum,
+                        bul_legs,
+                        lots_cnt,
+                        lot_qty,
+                        contract_map,
+                        "Manual",
+                    )
                     if ok:
                         mark_strategy_traded_today("ema", today_str, selected_idx)
                         st.rerun()
             with b2:
                 ber_name, ber_sum, ber_legs, _ = pick_40_delta_spread("BEARISH", selected_idx, spot_price, full_oc_df)
-                if st.button(f"🔴 मैनुअल {selected_idx} BEARISH ({ber_sum})", disabled=("LIVE ALGO" in mode_sel and not is_unlocked), use_container_width=True):
-                    ok, msg = ema_execute_entry(mode_sel, selected_idx, tf_m, "BEARISH", ber_name, ber_sum, ber_legs, lots_cnt, lot_qty, contract_map, "Manual")
+                if st.button(
+                    f"🔴 मैनुअल {selected_idx} BEARISH ({ber_sum})",
+                    disabled=("LIVE ALGO" in mode_sel and not is_unlocked),
+                    use_container_width=True,
+                ):
+                    ok, msg = ema_execute_entry(
+                        mode_sel,
+                        selected_idx,
+                        tf_m,
+                        "BEARISH",
+                        ber_name,
+                        ber_sum,
+                        ber_legs,
+                        lots_cnt,
+                        lot_qty,
+                        contract_map,
+                        "Manual",
+                    )
                     if ok:
                         mark_strategy_traded_today("ema", today_str, selected_idx)
                         st.rerun()
@@ -785,22 +1012,35 @@ with tab_live:
             if len(chart_df) < 3:
                 chart_df = candle_df.tail(60)
             fig = go.Figure()
-            fig.add_trace(go.Candlestick(
-                x=chart_df.index, open=chart_df["Open"], high=chart_df["High"],
-                low=chart_df["Low"], close=chart_df["Close"], name=f"{selected_idx} ({tf_m}m)"
-            ))
-            fig.add_trace(go.Scatter(
-                x=chart_df.index, y=chart_df["EMA16"], mode="lines",
-                line=dict(color="#facc15", width=2.5), name="16 EMA"
-            ))
+            fig.add_trace(
+                go.Candlestick(
+                    x=chart_df.index,
+                    open=chart_df["Open"],
+                    high=chart_df["High"],
+                    low=chart_df["Low"],
+                    close=chart_df["Close"],
+                    name=f"{selected_idx} ({tf_m}m)",
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=chart_df.index,
+                    y=chart_df["EMA16"],
+                    mode="lines",
+                    line=dict(color="#facc15", width=2.5),
+                    name="16 EMA",
+                )
+            )
             fig.update_layout(
-                height=350, margin=dict(l=10, r=10, t=30, b=10),
-                xaxis_rangeslider_visible=False, template="plotly_dark",
-                title=f"{selected_idx} — {tf_m} Minute Chart & 16 EMA"
+                height=350,
+                margin=dict(l=10, r=10, t=30, b=10),
+                xaxis_rangeslider_visible=False,
+                template="plotly_dark",
+                title=f"{selected_idx} — {tf_m} Minute Chart & 16 EMA",
             )
             st.plotly_chart(fig, use_container_width=True)
         else:
-            st.warning("⚠️ स्पॉट कैंडल डेटा अभी उपलब्ध नहीं है।")
+            st.info("⏳ स्पॉट कैंडल डेटा तैयार हो रहा है — पिछला सुरक्षित डेटा उपलब्ध होते ही चार्ट दिख जाएगा।")
 
         if st.session_state["ema_trade_history"]:
             st.markdown("### 📜 16 EMA + OI ट्रेड हिस्ट्री")
@@ -866,20 +1106,24 @@ with tab_bt:
                             if mins_now < (9 * 60 + 45) or mins_now > (12 * 60):
                                 continue
                             cur_bar = day_bars.iloc[i]
-                            prev_bars = day_bars.iloc[max(0, i-4):i]
+                            prev_bars = day_bars.iloc[max(0, i - 4) : i]
 
                             day_chg_pct = ((cur_bar["Close"] - open_915) / open_915) * 100.0
-                            trend_dir = "BULLISH" if day_chg_pct >= 0.15 else ("BEARISH" if day_chg_pct <= -0.15 else "NEUTRAL")
+                            trend_dir = (
+                                "BULLISH"
+                                if day_chg_pct >= 0.15
+                                else ("BEARISH" if day_chg_pct <= -0.15 else "NEUTRAL")
+                            )
 
                             matched_dir = None
                             if trend_dir == "BULLISH":
-                                for j in range(len(prev_bars)-1, -1, -1):
+                                for j in range(len(prev_bars) - 1, -1, -1):
                                     tb = prev_bars.iloc[j]
                                     if tb["Low"] <= tb["EMA16"] and tb["High"] > tb["EMA16"] and cur_bar["Close"] > tb["High"]:
                                         matched_dir = "BULLISH"
                                         break
                             elif trend_dir == "BEARISH":
-                                for j in range(len(prev_bars)-1, -1, -1):
+                                for j in range(len(prev_bars) - 1, -1, -1):
                                     tb = prev_bars.iloc[j]
                                     if tb["High"] >= tb["EMA16"] and tb["Low"] < tb["EMA16"] and cur_bar["Close"] < tb["Low"]:
                                         matched_dir = "BEARISH"
@@ -912,14 +1156,17 @@ with tab_bt:
                                 exit_reason = "2:59 PM Exit ⏰"
                                 s_exit, b_exit = sell_ent, buy_ent
 
-                                rem_bars = day_bars.iloc[i+1:]
+                                rem_bars = day_bars.iloc[i + 1 :]
                                 total_rem = max(1, len(rem_bars))
                                 for step_idx, (_, ex_bar) in enumerate(rem_bars.iterrows()):
                                     t_now = t_base * max(0.05, 1.0 - (0.35 * (step_idx / total_rem)))
                                     worst_sp = float(ex_bar["Low"]) if matched_dir == "BULLISH" else float(ex_bar["High"])
                                     best_sp = float(ex_bar["High"]) if matched_dir == "BULLISH" else float(ex_bar["Low"])
 
-                                    best_mtm = ((sell_ent - calc_bs_price(best_sp, best_k, t_now, iv_base, side)) + (calc_bs_price(best_sp, hedge_k, t_now, iv_base, side) - buy_ent)) * total_qty
+                                    best_mtm = (
+                                        (sell_ent - calc_bs_price(best_sp, best_k, t_now, iv_base, side))
+                                        + (calc_bs_price(best_sp, hedge_k, t_now, iv_base, side) - buy_ent)
+                                    ) * total_qty
                                     if not tsl_locked and best_mtm >= (1200.0 * bt_lots):
                                         tsl_locked = True
                                         sl_limit = 200.0 * bt_lots
@@ -933,19 +1180,35 @@ with tab_bt:
 
                                     if worst_mtm <= sl_limit:
                                         s_exit, b_exit = s_w, b_w
-                                        exit_reason = f"TSL Hit (+₹{int(sl_limit):,}) 🔒" if tsl_locked else f"SL Hit (-₹{int(abs(sl_limit)):,}) 🛑"
+                                        exit_reason = (
+                                            f"TSL Hit (+₹{int(sl_limit):,}) 🔒"
+                                            if tsl_locked
+                                            else f"SL Hit (-₹{int(abs(sl_limit)):,}) 🛑"
+                                        )
                                         break
 
                                 s_ext_f = s_exit + (max(0.35, s_exit * 0.004) * slip_mult)
                                 b_ext_f = max(0.05, b_exit - (max(0.35, b_exit * 0.01) * slip_mult))
                                 after_slip = ((sell_ent - s_ext_f) + (b_ext_f - buy_ent)) * total_qty
-                                brok = calc_spread_charges((sell_ent + b_ext_f) * total_qty, (s_ext_f + buy_ent) * total_qty) if apply_costs else 0.0
+                                brok = (
+                                    calc_spread_charges(
+                                        (sell_ent + b_ext_f) * total_qty, (s_ext_f + buy_ent) * total_qty
+                                    )
+                                    if apply_costs
+                                    else 0.0
+                                )
 
-                                logs.append({
-                                    "तारीख": str(dt), "DTE": f"{days_to_exp} DTE", "समय": bar_ts.strftime("%H:%M"),
-                                    "दिशा": matched_dir, "स्प्रेड": f"Sell {best_k} {side} / Buy {hedge_k} {side}",
-                                    "नतीजा": exit_reason, "Final P&L (₹)": round(after_slip - brok, 0)
-                                })
+                                logs.append(
+                                    {
+                                        "तारीख": str(dt),
+                                        "DTE": f"{days_to_exp} DTE",
+                                        "समय": bar_ts.strftime("%H:%M"),
+                                        "दिशा": matched_dir,
+                                        "स्प्रेड": f"Sell {best_k} {side} / Buy {hedge_k} {side}",
+                                        "नतीजा": exit_reason,
+                                        "Final P&L (₹)": round(after_slip - brok, 0),
+                                    }
+                                )
                                 break
 
                     st.caption(f"📌 **वास्तविक उपलब्ध डेटा:** `{actual_days} ट्रेडिंग दिन` | **Lot Size:** `{lot_qty} Qty`")
@@ -954,8 +1217,14 @@ with tab_bt:
                         res_df["कुल पूंजी (₹)"] = res_df["Final P&L (₹)"].cumsum()
                         m1, m2, m3 = st.columns(3)
                         m1.metric("Final P&L", f"₹{res_df['Final P&L (₹)'].sum():+,.0f}", f"{len(res_df)} ट्रेड")
-                        m2.metric("Win Rate", f"{round((len(res_df[res_df['Final P&L (₹)'] > 0]) / len(res_df)) * 100, 1)}%")
-                        m3.metric("Max Drawdown", f"-₹{int((res_df['कुल पूंजी (₹)'].cummax() - res_df['कुल पूंजी (₹)']).max()):,}")
+                        m2.metric(
+                            "Win Rate",
+                            f"{round((len(res_df[res_df['Final P&L (₹)'] > 0]) / len(res_df)) * 100, 1)}%",
+                        )
+                        m3.metric(
+                            "Max Drawdown",
+                            f"-₹{int((res_df['कुल पूंजी (₹)'].cummax() - res_df['कुल पूंजी (₹)']).max()):,}",
+                        )
                         st.line_chart(res_df.set_index("तारीख")["कुल पूंजी (₹)"])
                         st.dataframe(res_df, use_container_width=True, hide_index=True)
                     else:
