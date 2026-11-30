@@ -1,7 +1,7 @@
 {
   "main_auto_10am": false,
   "ema_auto_arm": true,
-  "pro_auto": true,
+  "pro_auto": false,
   "traded_dates": {
     "main": "",
     "ema": "",
