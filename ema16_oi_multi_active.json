@@ -15,7 +15,7 @@
         "strike": 82300,
         "side": "PE",
         "entry_ltp": 86.65,
-        "last_valid_ltp": 86.65,
+        "last_valid_ltp": 81.95,
         "symbol": "SENSEX26D0382300PE",
         "token": "822137",
         "exch": "BFO"
@@ -25,13 +25,49 @@
         "strike": 83800,
         "side": "PE",
         "entry_ltp": 462.0,
-        "last_valid_ltp": 462.0,
+        "last_valid_ltp": 437.45,
         "symbol": "SENSEX26D0383800PE",
         "token": "822628",
         "exch": "BFO"
       }
     ],
     "entry_time": "10:21:20 AM",
+    "sl_rs": -1700.0,
+    "tsl_active": false
+  },
+  "Nifty 50": {
+    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
+    "index": "Nifty 50",
+    "tf": "5m",
+    "direction": "BULLISH",
+    "strategy": "Bull Put (~35Δ)",
+    "summary": "Sell 25750 PE (Δ~0.35) / Buy 25250 PE",
+    "lots": 1,
+    "qty": 65,
+    "exch": "NFO",
+    "legs": [
+      {
+        "action": "BUY",
+        "strike": 25250,
+        "side": "PE",
+        "entry_ltp": 4.9,
+        "last_valid_ltp": 4.9,
+        "symbol": "NIFTY01DEC2625250PE",
+        "token": "47798",
+        "exch": "NFO"
+      },
+      {
+        "action": "SELL",
+        "strike": 25750,
+        "side": "PE",
+        "entry_ltp": 84.0,
+        "last_valid_ltp": 84.0,
+        "symbol": "NIFTY01DEC2625750PE",
+        "token": "47838",
+        "exch": "NFO"
+      }
+    ],
+    "entry_time": "10:23:31 AM",
     "sl_rs": -1700.0,
     "tsl_active": false
   }
