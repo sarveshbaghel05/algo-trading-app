@@ -1,19 +1,20 @@
 import math
 from datetime import datetime
-import pytz
+
 import numpy as np
 import pandas as pd
+import pytz
 import requests
 import streamlit as st
 
 try:
     from oi_base import (
+        compute_accurate_chg_oi,
         ensure_angel_session,
-        get_scrip_master_df,
+        get_exact_t_years,
         get_index_meta,
         get_live_expiry_info,
-        get_exact_t_years,
-        compute_accurate_chg_oi,
+        get_scrip_master_df,
     )
 except Exception:
     ensure_angel_session = None
@@ -66,6 +67,7 @@ def implied_volatility_bs(price, spot, strike, t_years, rate=0.065, opt_type="CE
     return round(mid * 100.0, 2)
 
 
+@st.cache_data(ttl=12)
 def _fetch_live_chain_for_otm(selected_idx):
     if ensure_angel_session is None or get_index_meta is None:
         return None, 0.0, "Session helper unavailable"
@@ -160,19 +162,21 @@ def _fetch_live_chain_for_otm(selected_idx):
             p_oi = int(float(p_q.get("opnInterest", 0) or 0))
             c_iv = implied_volatility_bs(c_ltp, spot, k, t_years, 0.065, "CE") if k >= atm else 0.0
             p_iv = implied_volatility_bs(p_ltp, spot, k, t_years, 0.065, "PE") if k <= atm else 0.0
-            rows.append({
-                "STRIKE": k,
-                "CE_TOKEN": c_tok,
-                "PE_TOKEN": p_tok,
-                "CALL LTP": c_ltp,
-                "PUT LTP": p_ltp,
-                "CALL OI": c_oi,
-                "PUT OI": p_oi,
-                "API_CALL_CHG": 0,
-                "API_PUT_CHG": 0,
-                "CE_OTM_IV": c_iv,
-                "PE_OTM_IV": p_iv,
-            })
+            rows.append(
+                {
+                    "STRIKE": k,
+                    "CE_TOKEN": c_tok,
+                    "PE_TOKEN": p_tok,
+                    "CALL LTP": c_ltp,
+                    "PUT LTP": p_ltp,
+                    "CALL OI": c_oi,
+                    "PUT OI": p_oi,
+                    "API_CALL_CHG": 0,
+                    "API_PUT_CHG": 0,
+                    "CE_OTM_IV": c_iv,
+                    "PE_OTM_IV": p_iv,
+                }
+            )
 
         df = pd.DataFrame(rows)
         if compute_accurate_chg_oi is not None and not df.empty:
@@ -260,46 +264,44 @@ def render_otm_iv_card(chain_df, spot, selected_idx="Nifty 50", iv_filter_enable
 
 def render_standalone_iv_page():
     st.set_page_config(page_title="OTM IV Indicator", layout="wide")
+    if "otm_iv_manual_loaded" not in st.session_state:
+        st.session_state["otm_iv_manual_loaded"] = False
+
     ist = pytz.timezone("Asia/Kolkata")
     now_ist = datetime.now(ist)
 
     st.title("🎯 OTM IV & Volatility Skew Indicator")
-    st.caption(f"IST Time: {now_ist.strftime('%d-%b-%Y %H:%M:%S')}")
+    st.caption(f"IST Time: {now_ist.strftime('%d-%b-%Y %H:%M:%S')} | बटन दबाने पर ही डेटा आएगा")
 
-    col_a, col_b = st.columns([2, 1])
+    col_a, col_b, col_c, col_d = st.columns([2, 1, 1, 1])
     with col_a:
         selected_idx = st.selectbox("Select Index", ["Nifty 50", "Sensex", "Bank Nifty"], index=0)
     with col_b:
         iv_filter_enabled = st.toggle("OTM IV Filter", value=True)
+    with col_c:
+        if st.button("🔄 डेटा देखें / रिफ्रेश करें", type="primary", use_container_width=True):
+            st.session_state["otm_iv_manual_loaded"] = True
+            st.cache_data.clear()
+            st.rerun()
+    with col_d:
+        if st.button("⏹️ बंद रखें", use_container_width=True):
+            st.session_state["otm_iv_manual_loaded"] = False
+            st.rerun()
+
+    if not st.session_state["otm_iv_manual_loaded"]:
+        st.info("⏸️ यह इंडिकेटर अभी बंद/शांत है। सिग्नल और डेटा देखने के लिए **'डेटा देखें / रिफ्रेश करें'** बटन दबाएं।")
+        return
 
     df, spot, status_msg = _fetch_live_chain_for_otm(selected_idx)
     if df is not None and not df.empty and spot > 0:
         render_otm_iv_card(df, spot, selected_idx=selected_idx, iv_filter_enabled=iv_filter_enabled)
-        st.dataframe(df[["STRIKE", "CALL LTP", "PUT LTP", "CE_OTM_IV", "PE_OTM_IV"]], use_container_width=True, hide_index=True)
+        st.dataframe(
+            df[["STRIKE", "CALL LTP", "PUT LTP", "CE_OTM_IV", "PE_OTM_IV"]],
+            use_container_width=True,
+            hide_index=True,
+        )
     else:
         st.info(f"Live option chain status: {status_msg}")
-
-    try:
-        from pages.greek_regime_indicator import (
-            compute_greek_regime_metrics,
-            render_greek_regime_dashboard,
-        )
-    except Exception:
-        try:
-            from greek_regime_indicator import (
-                compute_greek_regime_metrics,
-                render_greek_regime_dashboard,
-            )
-        except Exception:
-            compute_greek_regime_metrics = None
-            render_greek_regime_dashboard = None
-
-    if render_greek_regime_dashboard is not None and df is not None and spot > 0:
-        st.divider()
-        try:
-            render_greek_regime_dashboard(df, spot, selected_idx=selected_idx)
-        except Exception:
-            pass
 
 
 if __name__ == "__main__":
