@@ -15,7 +15,7 @@
         "strike": 82300,
         "side": "PE",
         "entry_ltp": 86.65,
-        "last_valid_ltp": 81.95,
+        "last_valid_ltp": 72.05,
         "symbol": "SENSEX26D0382300PE",
         "token": "822137",
         "exch": "BFO"
@@ -25,15 +25,15 @@
         "strike": 83800,
         "side": "PE",
         "entry_ltp": 462.0,
-        "last_valid_ltp": 437.45,
+        "last_valid_ltp": 399.15,
         "symbol": "SENSEX26D0383800PE",
         "token": "822628",
         "exch": "BFO"
       }
     ],
     "entry_time": "10:21:20 AM",
-    "sl_rs": -1700.0,
-    "tsl_active": false
+    "sl_rs": 200.0,
+    "tsl_active": true
   },
   "Nifty 50": {
     "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
@@ -51,7 +51,7 @@
         "strike": 25250,
         "side": "PE",
         "entry_ltp": 4.9,
-        "last_valid_ltp": 4.9,
+        "last_valid_ltp": 4.35,
         "symbol": "NIFTY01DEC2625250PE",
         "token": "47798",
         "exch": "NFO"
@@ -61,7 +61,7 @@
         "strike": 25750,
         "side": "PE",
         "entry_ltp": 84.0,
-        "last_valid_ltp": 84.0,
+        "last_valid_ltp": 71.6,
         "symbol": "NIFTY01DEC2625750PE",
         "token": "47838",
         "exch": "NFO"
