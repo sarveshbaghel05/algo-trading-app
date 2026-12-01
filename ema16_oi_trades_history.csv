@@ -1,4 +1,5 @@
 तारीख,मोड,इंडेक्स,टाइमफ्रेम,दिशा,स्प्रेड,लॉट,एंट्री समय,एग्जिट समय,कारण,लाभ / हानि (₹)
+2026-12-01,Paper,Nifty 50,5m,BEARISH,Sell 25900 CE (Δ~0.43) / Buy 26400 CE,1,01:04:04 PM,01:47:01 PM,Manual Square-Off,-22.75
 2026-12-01,Paper,Nifty 50,5m,BEARISH,Sell 26000 CE (Δ~0.34) / Buy 26500 CE,1,10:08:50 AM,12:22:44 PM,TSL Hit 🔒,172.25
 2026-12-01,Paper,Sensex,5m,BEARISH,Sell 84800 CE (Δ~0.41) / Buy 86300 CE,1,10:09:27 AM,12:21:50 PM,TSL Hit 🔒,-248.75
 2026-11-30,Paper,Nifty 50,5m,BULLISH,Sell 25750 PE (Δ~0.35) / Buy 25250 PE,1,10:23:31 AM,03:09:33 PM,2:59 PM Auto Square-Off ⏰,3805.75
