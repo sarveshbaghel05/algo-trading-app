@@ -13,7 +13,7 @@
         "strike": 26400,
         "side": "CE",
         "entry_ltp": 0.8,
-        "last_valid_ltp": 0.8,
+        "last_valid_ltp": 0.6,
         "symbol": "NIFTY01DEC2626400CE",
         "token": "47928",
         "exch": "NFO"
@@ -23,15 +23,15 @@
         "strike": 25900,
         "side": "CE",
         "entry_ltp": 47.2,
-        "last_valid_ltp": 47.2,
+        "last_valid_ltp": 27.85,
         "symbol": "NIFTY01DEC2625900CE",
         "token": "47855",
         "exch": "NFO"
       }
     ],
     "entry_time": "12:54:52 PM",
-    "sl_rs": -1700.0,
-    "tsl_active": false,
-    "last_mtm": 0.0
+    "sl_rs": 200.0,
+    "tsl_active": true,
+    "last_mtm": 1244.75
   }
 }
