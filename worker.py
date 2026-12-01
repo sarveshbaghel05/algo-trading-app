@@ -304,24 +304,57 @@ def _append_csv_gh(filename, row_dict):
     gh_write_text(filename, df.to_csv(index=False), f"Worker update {filename}")
 
 
-def _calc_trade_mtm(tr, cd):
-    if not cd or cd.get("df") is None or cd["df"].empty:
-        return round(float(tr.get("last_mtm", 0.0)), 2)
-    df_now = cd["df"]
+def _calc_trade_mtm_and_legs(tr, cd):
+    df_now = cd["df"] if (cd and cd.get("df") is not None and not cd["df"].empty) else None
     pts = 0.0
+    leg_lines = []
+    qty = float(tr.get("qty", 0))
     for lg in tr.get("legs", []):
-        r = df_now[df_now["STRIKE"] == lg["strike"]]
-        col = "CALL LTP" if lg["side"] == "CE" else "PUT LTP"
-        px = (
-            float(r[col].iloc[0])
-            if (not r.empty and float(r[col].iloc[0]) > 0)
-            else float(lg.get("last_valid_ltp", lg["entry_ltp"]))
-        )
-        lg["last_valid_ltp"] = px
-        pts += (lg["entry_ltp"] - px) if lg["action"] == "SELL" else (px - lg["entry_ltp"])
-    mtm = round(pts * float(tr.get("qty", 0)), 2)
-    tr["last_mtm"] = mtm
-    return mtm
+        px = float(lg.get("last_valid_ltp", lg["entry_ltp"]))
+        if df_now is not None:
+            r = df_now[df_now["STRIKE"] == int(lg["strike"])]
+            col = "CALL LTP" if lg["side"] == "CE" else "PUT LTP"
+            if not r.empty and float(r[col].iloc[0]) > 0:
+                px = float(r[col].iloc[0])
+                lg["last_valid_ltp"] = px
+        leg_pts = (float(lg["entry_ltp"]) - px) if lg["action"] == "SELL" else (px - float(lg["entry_ltp"]))
+        pts += leg_pts
+        leg_pnl = round(leg_pts * qty, 0)
+        leg_lines.append(f"  • {lg['action']} {lg['strike']} {lg['side']}: LTP ₹{px:.1f} | PNL ₹{leg_pnl:+.0f}")
+
+    if df_now is None:
+        mtm = round(float(tr.get("last_mtm", 0.0)), 2)
+    else:
+        mtm = round(pts * qty, 2)
+        tr["last_mtm"] = mtm
+    return mtm, leg_lines
+
+
+def _apply_worker_two_step_tsl(tr, mtm):
+    lots = max(1, int(tr.get("lots", 1)))
+    cur_sl = float(tr.get("sl_rs", -1700.0 * lots))
+    # पुराने फ़ॉर्मेट (-1700 धनात्मक मान) से सुरक्षित संगतता
+    if cur_sl > 0 and not tr.get("tsl_active", False):
+        cur_sl = -cur_sl
+    step_lvl = int(tr.get("tsl_step", 0))
+    changed = False
+
+    if mtm > (2000.0 * lots) and step_lvl < 2:
+        new_sl = 800.0 * lots
+        if new_sl > cur_sl:
+            tr["sl_rs"] = new_sl
+            tr["tsl_active"] = True
+            tr["tsl_step"] = 2
+            changed = True
+    elif mtm >= (1200.0 * lots) and step_lvl < 1:
+        new_sl = 200.0 * lots
+        if new_sl > cur_sl:
+            tr["sl_rs"] = new_sl
+            tr["tsl_active"] = True
+            tr["tsl_step"] = 1
+            changed = True
+
+    return changed, float(tr.get("sl_rs", cur_sl))
 
 
 def _load_json_gh(fname):
@@ -338,23 +371,12 @@ def _load_json_gh(fname):
 
 def _send_all_trips_status(m_map, ema_map, pro_map, chains, now_str):
     entries = []
-    for key, tr in (m_map or {}).items():
-        idx_nm = tr.get("index", key)
-        strat_nm = tr.get("strategy", tr.get("summary", "Main"))
-        mtm = _calc_trade_mtm(tr, chains.get(idx_nm))
-        entries.append((f"Main • {idx_nm}", strat_nm, mtm))
-
-    for key, tr in (ema_map or {}).items():
-        idx_nm = tr.get("index", key)
-        strat_nm = tr.get("summary", tr.get("strategy", "16 EMA"))
-        mtm = _calc_trade_mtm(tr, chains.get(idx_nm))
-        entries.append((f"16EMA • {idx_nm}", strat_nm, mtm))
-
-    for key, tr in (pro_map or {}).items():
-        idx_nm = tr.get("index", key)
-        strat_nm = tr.get("strategy", "Pro Algo")
-        mtm = _calc_trade_mtm(tr, chains.get(idx_nm))
-        entries.append((f"Pro • {idx_nm}", strat_nm, mtm))
+    for grp, d_map in [("Main", m_map), ("16EMA", ema_map), ("Pro", pro_map)]:
+        for key, tr in (d_map or {}).items():
+            idx_nm = tr.get("index", key)
+            strat_nm = tr.get("summary", tr.get("strategy", grp))
+            mtm, leg_lines = _calc_trade_mtm_and_legs(tr, chains.get(idx_nm))
+            entries.append((f"{grp} • {idx_nm}", strat_nm, mtm, leg_lines))
 
     if not entries:
         tg_send(f"📊 <b>ALL ACTIVE POSITIONS ({now_str})</b>\nअभी कोई खुली पोजीशन नहीं चल रही है।")
@@ -362,9 +384,10 @@ def _send_all_trips_status(m_map, ema_map, pro_map, chains, now_str):
 
     lines = [f"📊 <b>ALL ACTIVE POSITIONS ({len(entries)}) — {now_str}</b>"]
     total_mtm = 0.0
-    for tag, strat_nm, mtm in entries:
+    for tag, strat_nm, mtm, leg_lines in entries:
         total_mtm += mtm
         lines.append(f"• <b>{tag}</b> ({strat_nm}): <b>₹{mtm:+,.0f}</b>")
+        lines.extend(leg_lines)
     lines.append(f"━━━━━━━━━━━━━━━\n<b>कुल (Total) MTM: ₹{total_mtm:+,.0f}</b>")
     tg_send("\n".join(lines))
 
@@ -406,12 +429,17 @@ def worker_loop():
                         for idx_nm in list(m_map.keys()):
                             tr = m_map[idx_nm]
                             cd = chains.get(idx_nm)
-                            mtm = _calc_trade_mtm(tr, cd)
-                            if tg_cmd == "EXIT" or mtm <= -float(tr.get("sl_rs", 1700)) or curr_mins >= (15 * 60 + 15):
+                            mtm, _ = _calc_trade_mtm_and_legs(tr, cd)
+                            tsl_upd, cur_sl = _apply_worker_two_step_tsl(tr, mtm)
+                            if tsl_upd:
+                                m_changed = True
+                                tg_send(f"🔒 <b>WORKER TSL ({idx_nm}):</b> SL अब ₹{int(cur_sl):+,} पर लॉक है।")
+
+                            if tg_cmd == "EXIT" or mtm <= cur_sl or curr_mins >= (15 * 60 + 15):
                                 rsn = (
                                     "Telegram /exit"
                                     if tg_cmd == "EXIT"
-                                    else ("Auto SL Hit" if mtm <= -float(tr.get("sl_rs", 1700)) else "3:15 PM Square-Off")
+                                    else ("TSL Hit" if tr.get("tsl_active") else "Auto SL Hit")
                                 )
                                 _append_csv_gh(
                                     "paper_trades_history.csv",
@@ -466,7 +494,9 @@ def worker_loop():
                                                 "exch": meta["opt_exch"],
                                                 "legs": legs,
                                                 "entry_time": now_str,
-                                                "sl_rs": 1700.0 * lots,
+                                                "sl_rs": -1700.0 * lots,
+                                                "tsl_active": False,
+                                                "tsl_step": 0,
                                                 "last_mtm": 0.0,
                                             }
                                             m_changed = True
