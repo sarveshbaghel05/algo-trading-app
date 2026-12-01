@@ -25,7 +25,7 @@
         "strike": 26000,
         "side": "CE",
         "entry_ltp": 55.3,
-        "last_valid_ltp": 32.4,
+        "last_valid_ltp": 31.35,
         "symbol": "NIFTY01DEC2626000CE",
         "token": "47895",
         "exch": "NFO"
@@ -51,7 +51,7 @@
         "strike": 86300,
         "side": "CE",
         "entry_ltp": 56.95,
-        "last_valid_ltp": 56.95,
+        "last_valid_ltp": 48.35,
         "symbol": "SENSEX26D0386300CE",
         "token": "826068",
         "exch": "BFO"
@@ -61,14 +61,14 @@
         "strike": 84800,
         "side": "CE",
         "entry_ltp": 392.4,
-        "last_valid_ltp": 392.4,
+        "last_valid_ltp": 335.2,
         "symbol": "SENSEX26D0384800CE",
         "token": "825419",
         "exch": "BFO"
       }
     ],
     "entry_time": "10:09:27 AM",
-    "sl_rs": -1700.0,
-    "tsl_active": false
+    "sl_rs": 200.0,
+    "tsl_active": true
   }
 }
