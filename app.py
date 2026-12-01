@@ -533,7 +533,7 @@ def fetch_angel_live_oc(jwt_token, api_key, selected_idx):
 
 
 # ==========================================
-# Sensibull-स्टाइल लाइट कलरफुल Option Chain रेंडरर
+# Sensibull-स्टाइल लाइट कलरफुल HTML Option Chain रेंडरर
 # ==========================================
 def render_sensibull_option_chain(oc_df, atm_strike, selected_idx):
     if oc_df is None or oc_df.empty:
@@ -541,11 +541,11 @@ def render_sensibull_option_chain(oc_df, atm_strike, selected_idx):
         return
 
     st.markdown("#### 🎯 Option Chain (Sensibull Style — Option Seller View)")
-    st.caption("🔴 **Call Side (हल्का लाल):** Resistance / Bearish OI  |  🟢 **Put Side (हल्का हरा):** Support / Bullish OI  |  ⭐ **ATM Strike**")
+    st.caption("🔴 **Call Side (हल्का लाल):** Resistance / Bearish  |  🟢 **Put Side (हल्का हरा):** Support / Bullish  |  ⭐ **ATM Strike**")
 
     metric_choices = ["OI", "CHG OI", "LTP", "VOL", "IV", "DELTA", "THETA", "GAMMA"]
     selected_metrics = st.multiselect(
-        "दिखाने वाले कॉलम चुनें (आपकी पसंद के अनुसार — आँखें गड़ाने की ज़रूरत नहीं):",
+        "दिखाने वाले कॉलम चुनें (आपकी पसंद के अनुसार):",
         metric_choices,
         default=["OI", "CHG OI", "LTP"],
         key=f"sb_cols_{selected_idx}",
@@ -553,81 +553,96 @@ def render_sensibull_option_chain(oc_df, atm_strike, selected_idx):
     if not selected_metrics:
         selected_metrics = ["OI", "CHG OI", "LTP"]
 
-    # Call बाएँ तरफ (बाहर से अंदर), बीच में STRIKE, Put दाएँ तरफ (अंदर से बाहर)
     call_cols = [f"CALL {m}" for m in reversed(selected_metrics) if f"CALL {m}" in oc_df.columns]
     put_cols = [f"PUT {m}" for m in selected_metrics if f"PUT {m}" in oc_df.columns]
     final_cols = call_cols + ["STRIKE"] + put_cols
 
-    df_show = oc_df[final_cols].copy().sort_values("STRIKE").reset_index(drop=True)
+    df_show = oc_df[final_cols].copy()
+    df_show["STRIKE_NUM"] = pd.to_numeric(df_show["STRIKE"], errors="coerce")
+    df_show = df_show.dropna(subset=["STRIKE_NUM"]).sort_values("STRIKE_NUM", ascending=True).reset_index(drop=True)
 
-    max_call_oi = max(1.0, float(oc_df["CALL OI"].abs().max())) if "CALL OI" in oc_df.columns else 1.0
-    max_put_oi = max(1.0, float(oc_df["PUT OI"].abs().max())) if "PUT OI" in oc_df.columns else 1.0
-    max_call_chg = max(1.0, float(oc_df["CALL CHG OI"].abs().max())) if "CALL CHG OI" in oc_df.columns else 1.0
-    max_put_chg = max(1.0, float(oc_df["PUT CHG OI"].abs().max())) if "PUT CHG OI" in oc_df.columns else 1.0
+    max_call_oi = max(1.0, float(pd.to_numeric(oc_df["CALL OI"], errors="coerce").abs().max())) if "CALL OI" in oc_df.columns else 1.0
+    max_put_oi = max(1.0, float(pd.to_numeric(oc_df["PUT OI"], errors="coerce").abs().max())) if "PUT OI" in oc_df.columns else 1.0
+    max_call_chg = max(1.0, float(pd.to_numeric(oc_df["CALL CHG OI"], errors="coerce").abs().max())) if "CALL CHG OI" in oc_df.columns else 1.0
+    max_put_chg = max(1.0, float(pd.to_numeric(oc_df["PUT CHG OI"], errors="coerce").abs().max())) if "PUT CHG OI" in oc_df.columns else 1.0
 
-    def _bar_bg(val, max_v, side):
-        ratio = min(1.0, abs(float(val or 0.0)) / max_v)
-        # Sensibull जैसा हल्का-आँखों को सुकून देने वाला रंग (alpha 0.08 से 0.34 तक)
-        alpha = round(0.07 + ratio * 0.27, 3)
-        if side == "CALL":
-            return f"background: linear-gradient(90deg, rgba(248, 113, 113, {alpha}) {int(ratio*100)}%, rgba(254, 242, 242, 0.03) {int(ratio*100)}%); color: #fecaca;"
-        return f"background: linear-gradient(270deg, rgba(52, 211, 153, {alpha}) {int(ratio*100)}%, rgba(236, 253, 245, 0.03) {int(ratio*100)}%); color: #a7f3d0;"
+    def _fmt_val(col, val):
+        if pd.isna(val):
+            return "-"
+        if col == "STRIKE":
+            iv = int(float(val))
+            return f"⭐ <b>{iv}</b>" if iv == int(atm_strike) else f"<b>{iv}</b>"
+        fval = float(val)
+        if "LTP" in col:
+            return f"{fval:,.2f}"
+        if "IV" in col:
+            return f"{fval:.1f}%"
+        if "DELTA" in col:
+            return f"{fval:.2f}"
+        if "THETA" in col:
+            return f"{fval:.1f}"
+        if "GAMMA" in col:
+            return f"{fval:.5f}"
+        if "CHG OI" in col:
+            return f"{int(round(fval)):+,}"
+        if "OI" in col or "VOL" in col:
+            return f"{int(round(fval)):,}"
+        return str(val)
 
-    def _style_row(row):
-        st_val = int(row["STRIKE"])
-        is_atm = st_val == int(atm_strike)
-        styles = []
-        for col in final_cols:
-            if col == "STRIKE":
-                if is_atm:
-                    styles.append("background-color: rgba(250, 204, 21, 0.25); color: #fef08a; font-weight: 800; border-left: 2px solid #facc15; border-right: 2px solid #facc15;")
-                else:
-                    styles.append("background-color: rgba(148, 163, 184, 0.14); color: #f8fafc; font-weight: 700;")
-            elif col.startswith("CALL "):
-                v = row[col]
-                if "OI" in col and "CHG" not in col:
-                    styles.append(_bar_bg(v, max_call_oi, "CALL"))
-                elif "CHG OI" in col:
-                    styles.append(_bar_bg(v, max_call_chg, "CALL"))
-                elif "LTP" in col:
-                    base = "background-color: rgba(248, 113, 113, 0.12); color: #fca5a5; font-weight: 700;"
-                    styles.append(base + (" border-bottom: 1px solid #facc15;" if is_atm else ""))
-                else:
-                    styles.append("background-color: rgba(248, 113, 113, 0.06); color: #fecaca;")
-            elif col.startswith("PUT "):
-                v = row[col]
-                if "OI" in col and "CHG" not in col:
-                    styles.append(_bar_bg(v, max_put_oi, "PUT"))
-                elif "CHG OI" in col:
-                    styles.append(_bar_bg(v, max_put_chg, "PUT"))
-                elif "LTP" in col:
-                    base = "background-color: rgba(52, 211, 153, 0.12); color: #6ee7b7; font-weight: 700;"
-                    styles.append(base + (" border-bottom: 1px solid #facc15;" if is_atm else ""))
-                else:
-                    styles.append("background-color: rgba(52, 211, 153, 0.06); color: #a7f3d0;")
-            else:
-                styles.append("")
-        return styles
+    def _cell_style(col, raw_val, is_atm):
+        if col == "STRIKE":
+            if is_atm:
+                return "background-color:#fef08a; color:#1e293b; font-weight:800; border-left:2px solid #eab308; border-right:2px solid #eab308;"
+            return "background-color:#f1f5f9; color:#0f172a; font-weight:700;"
 
-    fmt_map = {}
+        v = float(raw_val or 0.0)
+        if col.startswith("CALL "):
+            max_v = max_call_oi if ("OI" in col and "CHG" not in col) else (max_call_chg if "CHG OI" in col else 1.0)
+            ratio = min(1.0, abs(v) / max_v) if ("OI" in col) else 0.25
+            alpha = round(0.10 + ratio * 0.25, 2)
+            bg = f"rgba(239, 68, 68, {alpha})"
+            return f"background-color:{bg}; color:#7f1d1d; {'font-weight:700;' if 'LTP' in col or 'OI' in col else ''}"
+
+        if col.startswith("PUT "):
+            max_v = max_put_oi if ("OI" in col and "CHG" not in col) else (max_put_chg if "CHG OI" in col else 1.0)
+            ratio = min(1.0, abs(v) / max_v) if ("OI" in col) else 0.25
+            alpha = round(0.10 + ratio * 0.25, 2)
+            bg = f"rgba(34, 197, 94, {alpha})"
+            return f"background-color:{bg}; color:#14532d; {'font-weight:700;' if 'LTP' in col or 'OI' in col else ''}"
+
+        return ""
+
+    th_cells = []
     for col in final_cols:
         if col == "STRIKE":
-            fmt_map[col] = lambda x: f"⭐ {int(x)}" if int(x) == int(atm_strike) else f"{int(x)}"
-        elif "LTP" in col:
-            fmt_map[col] = "{:,.2f}"
-        elif "IV" in col:
-            fmt_map[col] = "{:.1f}%"
-        elif "DELTA" in col:
-            fmt_map[col] = "{:.2f}"
-        elif "THETA" in col:
-            fmt_map[col] = "{:.1f}"
-        elif "GAMMA" in col:
-            fmt_map[col] = "{:.5f}"
-        elif "OI" in col or "VOL" in col:
-            fmt_map[col] = "{:,}"
+            th_cells.append("<th style='padding:8px 10px; background:#0f172a; color:#facc15; text-align:center; position:sticky; top:0;'>STRIKE</th>")
+        elif col.startswith("CALL "):
+            th_cells.append(f"<th style='padding:8px 10px; background:#fee2e2; color:#991b1b; text-align:right; position:sticky; top:0;'>{col}</th>")
+        else:
+            th_cells.append(f"<th style='padding:8px 10px; background:#dcfce7; color:#166534; text-align:left; position:sticky; top:0;'>{col}</th>")
 
-    styled_df = df_show.style.apply(_style_row, axis=1).format(fmt_map, na_rep="-")
-    st.dataframe(styled_df, use_container_width=True, hide_index=True, height=460)
+    tr_html = []
+    for _, r in df_show.iterrows():
+        st_num = int(r["STRIKE_NUM"])
+        is_atm = st_num == int(atm_strike)
+        row_border = "border-top:2px solid #eab308; border-bottom:2px solid #eab308;" if is_atm else "border-bottom:1px solid #e2e8f0;"
+        tds = []
+        for col in final_cols:
+            align = "center" if col == "STRIKE" else ("right" if col.startswith("CALL ") else "left")
+            st_css = _cell_style(col, r[col], is_atm)
+            txt = _fmt_val(col, r[col])
+            tds.append(f"<td style='padding:6px 10px; text-align:{align}; white-space:nowrap; {st_css}'>{txt}</td>")
+        tr_html.append(f"<tr style='{row_border}'>{''.join(tds)}</tr>")
+
+    table_html = f"""
+    <div style="max-height:460px; overflow:auto; border:1px solid #cbd5e1; border-radius:10px; background:#ffffff;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px; font-family:sans-serif;">
+            <thead><tr>{''.join(th_cells)}</tr></thead>
+            <tbody>{''.join(tr_html)}</tbody>
+        </table>
+    </div>
+    """
+    st.markdown(table_html, unsafe_allow_html=True)
 
 
 # ==========================================
