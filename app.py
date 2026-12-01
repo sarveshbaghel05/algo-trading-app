@@ -87,6 +87,22 @@ st.markdown(
     color: #ffffff;
     margin-bottom: 12px;
 }
+.leg-pill-sell {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(248, 113, 113, 0.45);
+    border-radius: 8px;
+    padding: 6px 10px;
+    margin: 3px 0;
+    font-size: 13px;
+}
+.leg-pill-buy {
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    border-radius: 8px;
+    padding: 6px 10px;
+    margin: 3px 0;
+    font-size: 13px;
+}
 </style>
 """,
     unsafe_allow_html=True,
@@ -517,7 +533,105 @@ def fetch_angel_live_oc(jwt_token, api_key, selected_idx):
 
 
 # ==========================================
-# 4. स्ट्रैटेजी चयन, 10:00 AM ऑटो-एंट्री व एग्जिट
+# Sensibull-स्टाइल लाइट कलरफुल Option Chain रेंडरर
+# ==========================================
+def render_sensibull_option_chain(oc_df, atm_strike, selected_idx):
+    if oc_df is None or oc_df.empty:
+        st.info("ऑप्शन चेन डेटा उपलब्ध नहीं है।")
+        return
+
+    st.markdown("#### 🎯 Option Chain (Sensibull Style — Option Seller View)")
+    st.caption("🔴 **Call Side (हल्का लाल):** Resistance / Bearish OI  |  🟢 **Put Side (हल्का हरा):** Support / Bullish OI  |  ⭐ **ATM Strike**")
+
+    metric_choices = ["OI", "CHG OI", "LTP", "VOL", "IV", "DELTA", "THETA", "GAMMA"]
+    selected_metrics = st.multiselect(
+        "दिखाने वाले कॉलम चुनें (आपकी पसंद के अनुसार — आँखें गड़ाने की ज़रूरत नहीं):",
+        metric_choices,
+        default=["OI", "CHG OI", "LTP"],
+        key=f"sb_cols_{selected_idx}",
+    )
+    if not selected_metrics:
+        selected_metrics = ["OI", "CHG OI", "LTP"]
+
+    # Call बाएँ तरफ (बाहर से अंदर), बीच में STRIKE, Put दाएँ तरफ (अंदर से बाहर)
+    call_cols = [f"CALL {m}" for m in reversed(selected_metrics) if f"CALL {m}" in oc_df.columns]
+    put_cols = [f"PUT {m}" for m in selected_metrics if f"PUT {m}" in oc_df.columns]
+    final_cols = call_cols + ["STRIKE"] + put_cols
+
+    df_show = oc_df[final_cols].copy().sort_values("STRIKE").reset_index(drop=True)
+
+    max_call_oi = max(1.0, float(oc_df["CALL OI"].abs().max())) if "CALL OI" in oc_df.columns else 1.0
+    max_put_oi = max(1.0, float(oc_df["PUT OI"].abs().max())) if "PUT OI" in oc_df.columns else 1.0
+    max_call_chg = max(1.0, float(oc_df["CALL CHG OI"].abs().max())) if "CALL CHG OI" in oc_df.columns else 1.0
+    max_put_chg = max(1.0, float(oc_df["PUT CHG OI"].abs().max())) if "PUT CHG OI" in oc_df.columns else 1.0
+
+    def _bar_bg(val, max_v, side):
+        ratio = min(1.0, abs(float(val or 0.0)) / max_v)
+        # Sensibull जैसा हल्का-आँखों को सुकून देने वाला रंग (alpha 0.08 से 0.34 तक)
+        alpha = round(0.07 + ratio * 0.27, 3)
+        if side == "CALL":
+            return f"background: linear-gradient(90deg, rgba(248, 113, 113, {alpha}) {int(ratio*100)}%, rgba(254, 242, 242, 0.03) {int(ratio*100)}%); color: #fecaca;"
+        return f"background: linear-gradient(270deg, rgba(52, 211, 153, {alpha}) {int(ratio*100)}%, rgba(236, 253, 245, 0.03) {int(ratio*100)}%); color: #a7f3d0;"
+
+    def _style_row(row):
+        st_val = int(row["STRIKE"])
+        is_atm = st_val == int(atm_strike)
+        styles = []
+        for col in final_cols:
+            if col == "STRIKE":
+                if is_atm:
+                    styles.append("background-color: rgba(250, 204, 21, 0.25); color: #fef08a; font-weight: 800; border-left: 2px solid #facc15; border-right: 2px solid #facc15;")
+                else:
+                    styles.append("background-color: rgba(148, 163, 184, 0.14); color: #f8fafc; font-weight: 700;")
+            elif col.startswith("CALL "):
+                v = row[col]
+                if "OI" in col and "CHG" not in col:
+                    styles.append(_bar_bg(v, max_call_oi, "CALL"))
+                elif "CHG OI" in col:
+                    styles.append(_bar_bg(v, max_call_chg, "CALL"))
+                elif "LTP" in col:
+                    base = "background-color: rgba(248, 113, 113, 0.12); color: #fca5a5; font-weight: 700;"
+                    styles.append(base + (" border-bottom: 1px solid #facc15;" if is_atm else ""))
+                else:
+                    styles.append("background-color: rgba(248, 113, 113, 0.06); color: #fecaca;")
+            elif col.startswith("PUT "):
+                v = row[col]
+                if "OI" in col and "CHG" not in col:
+                    styles.append(_bar_bg(v, max_put_oi, "PUT"))
+                elif "CHG OI" in col:
+                    styles.append(_bar_bg(v, max_put_chg, "PUT"))
+                elif "LTP" in col:
+                    base = "background-color: rgba(52, 211, 153, 0.12); color: #6ee7b7; font-weight: 700;"
+                    styles.append(base + (" border-bottom: 1px solid #facc15;" if is_atm else ""))
+                else:
+                    styles.append("background-color: rgba(52, 211, 153, 0.06); color: #a7f3d0;")
+            else:
+                styles.append("")
+        return styles
+
+    fmt_map = {}
+    for col in final_cols:
+        if col == "STRIKE":
+            fmt_map[col] = lambda x: f"⭐ {int(x)}" if int(x) == int(atm_strike) else f"{int(x)}"
+        elif "LTP" in col:
+            fmt_map[col] = "{:,.2f}"
+        elif "IV" in col:
+            fmt_map[col] = "{:.1f}%"
+        elif "DELTA" in col:
+            fmt_map[col] = "{:.2f}"
+        elif "THETA" in col:
+            fmt_map[col] = "{:.1f}"
+        elif "GAMMA" in col:
+            fmt_map[col] = "{:.5f}"
+        elif "OI" in col or "VOL" in col:
+            fmt_map[col] = "{:,}"
+
+    styled_df = df_show.style.apply(_style_row, axis=1).format(fmt_map, na_rep="-")
+    st.dataframe(styled_df, use_container_width=True, hide_index=True, height=460)
+
+
+# ==========================================
+# 4. स्ट्रैटेजी चयन, 10:00 AM ऑटो-एंट्री व Two-Step TSL
 # ==========================================
 def calculate_option_charges(sell_turnover, buy_turnover):
     total_turnover = sell_turnover + buy_turnover
@@ -578,6 +692,84 @@ def get_strategy_recommendation(selected_idx, spot_price, full_df, oi_valid=True
     return "WAIT", "⏳ WAIT", "स्पष्ट OI सिग्नल नहीं मिला", []
 
 
+def _apply_two_step_tsl(tr, mtm_val):
+    """₹1,200/Lot पर +₹200/Lot और ₹2,000+/Lot पर +₹800/Lot ट्रेलिंग SL लॉक करता है।"""
+    lots_tr = max(1, int(tr.get("lots", 1)))
+    cur_sl = float(tr.get("sl_rs", -1700.0 * lots_tr))
+    step_lvl = int(tr.get("tsl_step", 0))
+    changed = False
+
+    if mtm_val > (2000.0 * lots_tr) and step_lvl < 2:
+        new_sl = 800.0 * lots_tr
+        if new_sl > cur_sl:
+            tr["sl_rs"] = new_sl
+            tr["tsl_active"] = True
+            tr["tsl_step"] = 2
+            changed = True
+    elif mtm_val >= (1200.0 * lots_tr) and step_lvl < 1:
+        new_sl = 200.0 * lots_tr
+        if new_sl > cur_sl:
+            tr["sl_rs"] = new_sl
+            tr["tsl_active"] = True
+            tr["tsl_step"] = 1
+            changed = True
+
+    return changed, float(tr.get("sl_rs", cur_sl))
+
+
+def _calc_legs_breakdown(tr, oc_df):
+    """हर लेग का PNL और मौजूदा LTP लौटाता है।"""
+    qty = float(tr.get("qty", 0))
+    rows = []
+    total_mtm = 0.0
+    for lg in tr.get("legs", []):
+        if lg.get("closed"):
+            leg_pnl = round(float(lg.get("realized_pts", 0.0)) * qty, 2)
+            px = float(lg.get("exit_ltp", lg.get("last_valid_ltp", lg["entry_ltp"])))
+        else:
+            px = float(lg.get("last_valid_ltp", lg["entry_ltp"]))
+            if oc_df is not None and not oc_df.empty:
+                r_m = oc_df[oc_df["STRIKE"] == int(lg["strike"])]
+                col = "CALL LTP" if lg["side"] == "CE" else "PUT LTP"
+                if not r_m.empty and float(r_m[col].iloc[0]) > 0:
+                    px = float(r_m[col].iloc[0])
+                    lg["last_valid_ltp"] = px
+            pts = (float(lg["entry_ltp"]) - px) if lg["action"] == "SELL" else (px - float(lg["entry_ltp"]))
+            leg_pnl = round(pts * qty, 2)
+        total_mtm += leg_pnl
+        rows.append(
+            {
+                "action": lg["action"],
+                "strike": int(lg["strike"]),
+                "side": lg["side"],
+                "entry_ltp": float(lg["entry_ltp"]),
+                "ltp": round(px, 2),
+                "pnl": leg_pnl,
+            }
+        )
+    total_mtm = round(total_mtm, 2)
+    tr["last_mtm"] = total_mtm
+    return total_mtm, rows
+
+
+def _render_legs_with_ltp(leg_rows):
+    for item in leg_rows:
+        is_sell = item["action"] == "SELL"
+        cls_box = "leg-pill-sell" if is_sell else "leg-pill-buy"
+        decay_note = f" | गलने को बचा: <b>₹{max(0.0, item['ltp']):.1f}</b>" if is_sell else ""
+        st.markdown(
+            f"""
+            <div class="{cls_box}">
+                <b>{item['action']}</b> {item['strike']} {item['side']}
+                &nbsp;|&nbsp; Entry: <b>₹{item['entry_ltp']:.1f}</b>
+                &nbsp;|&nbsp; <b>LTP: ₹{item['ltp']:.2f}</b>
+                &nbsp;|&nbsp; <b>PNL: ₹{item['pnl']:+,.0f}</b>{decay_note}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
 def execute_main_entry(mode_str, selected_idx, strat_name, summary, legs, lots, lot_qty, contract_map, trigger_src):
     ist = pytz.timezone("Asia/Kolkata")
     now_str = datetime.now(ist).strftime("%I:%M:%S %p")
@@ -634,6 +826,7 @@ def execute_main_entry(mode_str, selected_idx, strat_name, summary, legs, lots, 
         "entry_time": now_str,
         "sl_rs": -1700.0 * lots,
         "tsl_active": False,
+        "tsl_step": 0,
         "last_mtm": 0.0,
     }
     st.session_state["active_multi_trades"] = active_map
@@ -718,25 +911,8 @@ def close_main_index_trade(idx_name, curr_px_map, reason):
 
 
 def _calc_any_position_mtm(tr, oc_df):
-    if oc_df is None or oc_df.empty:
-        return round(float(tr.get("last_mtm", 0.0)), 2)
-    pts = 0.0
-    for lg in tr.get("legs", []):
-        if lg.get("closed"):
-            pts += float(lg.get("realized_pts", 0.0))
-            continue
-        row = oc_df[oc_df["STRIKE"] == int(lg["strike"])]
-        col = "CALL LTP" if lg["side"] == "CE" else "PUT LTP"
-        px = (
-            float(row[col].iloc[0])
-            if (not row.empty and float(row[col].iloc[0]) > 0)
-            else float(lg.get("last_valid_ltp", lg["entry_ltp"]))
-        )
-        lg["last_valid_ltp"] = px
-        pts += (lg["entry_ltp"] - px) if lg["action"] == "SELL" else (px - lg["entry_ltp"])
-    mtm = round(pts * float(tr.get("qty", 0)), 2)
-    tr["last_mtm"] = mtm
-    return mtm
+    mtm_val, _ = _calc_legs_breakdown(tr, oc_df)
+    return mtm_val
 
 
 # ==========================================
@@ -776,7 +952,10 @@ for i, label in enumerate(["Nifty 50", "Sensex", "Bank Nifty", "India VIX"]):
             unsafe_allow_html=True,
         )
 
-st.caption(f"⚡ **Option Seller Algo Terminal** | 🕒 `{now_ist_top.strftime('%d-%b-%Y %I:%M:%S %p IST')}` | 🛡️ SL: `₹1,700/Lot` | Hedge: Nifty `500`, Bank Nifty `1000`, Sensex `1500`")
+st.caption(
+    f"⚡ **Option Seller Algo Terminal** | 🕒 `{now_ist_top.strftime('%d-%b-%Y %I:%M:%S %p IST')}` | "
+    f"🛡️ SL: `₹1,700/Lot` | 🎯 TSL: `1200→+200, 2000+→+800` | Hedge: Nifty `500`, Bank Nifty `1000`, Sensex `1500`"
+)
 
 tab1, tab2, tab3 = st.tabs(
     [
@@ -859,15 +1038,12 @@ with tab1:
                         lg["last_valid_ltp"] = float(r_m[col].iloc[0])
                 curr_px_map[i_l] = float(lg.get("last_valid_ltp", lg["entry_ltp"]))
 
-            mtm_val = _calc_any_position_mtm(tr, oc_k)
-            lots_tr = int(tr.get("lots", 1))
-            if not tr.get("tsl_active", False) and mtm_val >= (1200.0 * lots_tr):
-                tr["tsl_active"] = True
-                tr["sl_rs"] = 200.0 * lots_tr
+            mtm_val, _ = _calc_legs_breakdown(tr, oc_k)
+            tsl_changed, cur_sl = _apply_two_step_tsl(tr, mtm_val)
+            if tsl_changed:
                 save_active_multi_map(active_map)
-                send_telegram_message(f"🔒 <b>TSL LOCKED ({idx_k}):</b> SL अब +₹{int(200 * lots_tr):,} पर है।")
+                send_telegram_message(f"🔒 <b>TSL UPDATED ({idx_k}):</b> SL अब ₹{int(cur_sl):+,} पर लॉक है।")
 
-            cur_sl = float(tr.get("sl_rs", -1700.0 * lots_tr))
             if exit_cmd:
                 if close_main_index_trade(idx_k, curr_px_map, "Telegram /exit 📲"):
                     st.rerun()
@@ -883,7 +1059,7 @@ with tab1:
             for idx_k in list(active_map.keys()):
                 tr = active_map[idx_k]
                 oc_k = chains_cache.get(idx_k)
-                mtm_val = _calc_any_position_mtm(tr, oc_k)
+                mtm_val, leg_rows = _calc_legs_breakdown(tr, oc_k)
                 curr_px_map = {
                     i_l: float(lg.get("last_valid_ltp", lg["entry_ltp"]))
                     for i_l, lg in enumerate(tr.get("legs", []))
@@ -892,10 +1068,11 @@ with tab1:
                     c1, c2, c3, c4 = st.columns([2.2, 1.1, 1.1, 1])
                     c1.markdown(f"**📌 {idx_k}** — {tr.get('strategy', '')} (`{tr.get('summary', '')}`)")
                     c2.metric("लाइव MTM", f"₹{mtm_val:+,.0f}", f"Qty: {tr.get('qty', 0)}")
-                    c3.metric("सक्रिय SL", f"₹{float(tr.get('sl_rs', -1700)):+,.0f}", "TSL 🔒" if tr.get("tsl_active") else "Initial SL")
+                    c3.metric("सक्रिय SL", f"₹{float(tr.get('sl_rs', -1700)):+,.0f}", f"TSL Step {tr.get('tsl_step', 0)}" if tr.get("tsl_active") else "Initial SL")
                     if c4.button(f"🚨 {idx_k} बंद करें", key=f"main_close_{idx_k}", type="primary", use_container_width=True):
                         if close_main_index_trade(idx_k, curr_px_map, "Manual Square-Off"):
                             st.rerun()
+                    _render_legs_with_ltp(leg_rows)
 
         if auto_flag and now_ist.hour == 10 and now_ist.minute <= 5:
             if not is_live_mode or live_ok:
@@ -959,9 +1136,7 @@ with tab1:
                 else:
                     st.error(msg_m)
 
-        view_oc = oc_df.copy()
-        view_oc["STRIKE"] = view_oc["STRIKE"].apply(lambda x: f"⭐ {int(x)} (ATM)" if int(x) == atm_v else f"{int(x)}")
-        st.dataframe(view_oc, use_container_width=True, hide_index=True, height=440)
+        render_sensibull_option_chain(oc_df, atm_v, cur_idx)
 
         if st.session_state["paper_trade_history"]:
             st.markdown("### 📜 ट्रेड हिस्ट्री")
@@ -987,7 +1162,7 @@ with tab2:
             oc_obj = None
             if jwt2 and akey2:
                 oc_obj, _, _, _, _, _, _, _ = fetch_angel_live_oc(jwt2, akey2, idx_real)
-            mtm_c = _calc_any_position_mtm(tr_obj, oc_obj)
+            mtm_c, leg_rows_c = _calc_legs_breakdown(tr_obj, oc_obj)
             combined_cards.append(
                 {
                     "engine": grp_name,
@@ -997,6 +1172,7 @@ with tab2:
                     "qty": tr_obj.get("qty", 0),
                     "mtm": mtm_c,
                     "sl": tr_obj.get("sl_rs", -1700),
+                    "legs": leg_rows_c,
                 }
             )
 
@@ -1011,6 +1187,7 @@ with tab2:
                 c1.markdown(f"**{item['engine']} • {item['index']}** — {item['strategy']}")
                 c2.metric("MTM", f"₹{item['mtm']:+,.0f}", f"Qty: {item['qty']}")
                 c3.metric("SL सीमा", f"₹{float(item['sl']):+,.0f}", f"Lots: {item['lots']}")
+                _render_legs_with_ltp(item["legs"])
 
 
 # ==========================================
@@ -1085,7 +1262,6 @@ with tab3:
                         else:
                             spot_e = float(snap_ent["STRIKE"].median())
 
-                        atm_e = round(spot_e / step) * step
                         sn_e, ss_e, _, legs_e = get_strategy_recommendation(bt_idx, spot_e, snap_ent, oi_valid=True)
                         if not legs_e or any(float(x.get("entry_ltp", 0)) <= 0 for x in legs_e):
                             continue
