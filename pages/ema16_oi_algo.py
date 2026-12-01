@@ -19,10 +19,12 @@ from oi_base import (
     get_index_meta,
     get_live_expiry_info,
     get_scrip_master_df,
+    gh_list_oc_logs,
     gh_read_text,
     gh_write_text,
     is_strategy_traded_today,
     load_algo_settings,
+    load_recorded_oc_dataframe,
     mark_strategy_traded_today,
     update_algo_settings_batch,
 )
@@ -34,6 +36,7 @@ except Exception:
 
 EMA_HISTORY_FILE = "ema16_oi_trades_history.csv"
 EMA_MULTI_ACTIVE_FILE = "ema16_oi_multi_active.json"
+OC_RECORD_FILE = "recorded_oc_history.csv"
 _LAST_VALID_CANDLES = {}
 _LAST_VALID_OC = {}
 
@@ -384,7 +387,7 @@ def ema_fetch_live_oc(jwt, api_key, selected_idx):
 
 
 # ==========================================
-# Black-Scholes Delta, Pricing & Charges
+# Black-Scholes Delta, Pricing, Charges & Two-Step TSL
 # ==========================================
 def calc_bs_delta(spot, strike, t_years, iv, opt_type="CE"):
     if t_years <= 1e-6:
@@ -421,6 +424,58 @@ def calc_spread_charges(sell_turnover, buy_turnover):
     stamp = buy_turnover * 0.00003
     gst = (brokerage + exch + sebi) * 0.18
     return round(brokerage + stt + exch + sebi + stamp + gst, 2)
+
+
+def update_two_step_tsl(tr, mtm_rs):
+    """₹1,200/Lot पर +₹200/Lot और ₹2,000+/Lot पर +₹800/Lot SL लॉक करता है।"""
+    lots_tr = max(1, int(tr.get("lots", 1)))
+    cur_sl = float(tr.get("sl_rs", -1700.0 * lots_tr))
+    step_lvl = int(tr.get("tsl_step", 0))
+    changed = False
+
+    if mtm_rs > (2000.0 * lots_tr) and step_lvl < 2:
+        new_sl = 800.0 * lots_tr
+        if new_sl > cur_sl:
+            tr["sl_rs"] = new_sl
+            tr["tsl_active"] = True
+            tr["tsl_step"] = 2
+            changed = True
+    elif mtm_rs >= (1200.0 * lots_tr) and step_lvl < 1:
+        new_sl = 200.0 * lots_tr
+        if new_sl > cur_sl:
+            tr["sl_rs"] = new_sl
+            tr["tsl_active"] = True
+            tr["tsl_step"] = 1
+            changed = True
+
+    return changed, float(tr.get("sl_rs", cur_sl))
+
+
+def _render_ema_legs_pnl_ltp(legs, curr_px_map, qty):
+    """Selling और Buying लेग दोनों का PNL और ठीक बगल में मौजूदा LTP दिखाता है।"""
+    for i, lg in enumerate(legs):
+        px = float(curr_px_map.get(i, lg.get("last_valid_ltp", lg["entry_ltp"])))
+        ent = float(lg["entry_ltp"])
+        pts = (ent - px) if lg["action"] == "SELL" else (px - ent)
+        leg_pnl = round(pts * float(qty), 2)
+        is_sell = lg["action"] == "SELL"
+        bg_style = (
+            "background:rgba(239,68,68,0.12); border:1px solid rgba(248,113,113,0.45);"
+            if is_sell
+            else "background:rgba(16,185,129,0.12); border:1px solid rgba(52,211,153,0.45);"
+        )
+        decay_info = f" &nbsp;|&nbsp; गलने को बचा: <b>₹{max(0.0, px):.1f}</b>" if is_sell else ""
+        st.markdown(
+            f"""
+            <div style="{bg_style} border-radius:8px; padding:6px 10px; margin:3px 0; font-size:13px;">
+                <b>{lg['action']}</b> {lg['strike']} {lg['side']}
+                &nbsp;|&nbsp; Entry: <b>₹{ent:.1f}</b>
+                &nbsp;|&nbsp; <b>LTP: ₹{px:.2f}</b>
+                &nbsp;|&nbsp; <b>PNL: ₹{leg_pnl:+,.0f}</b>{decay_info}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 
 def pick_40_delta_spread(direction, selected_idx, spot_price, full_df):
@@ -650,6 +705,7 @@ def ema_execute_entry(
         "entry_time": now_str,
         "sl_rs": -1700.0 * lots,
         "tsl_active": False,
+        "tsl_step": 0,
     }
     ema_map = st.session_state.get("ema_multi_active", ema_load_multi_active())
     ema_map[selected_idx] = new_tr
@@ -750,7 +806,7 @@ if "ema_multi_active" not in st.session_state:
 
 st.title("📈 16 EMA Pullback + ATM±3 OI एल्गो (Nifty + Sensex एक साथ)")
 st.caption(
-    "सुबह 9:45 से 12:00 PM | Nifty 50 और Sensex दोनों में अलग-अलग 40Δ स्प्रेड, SL ₹1,700, TSL +₹200 और 2:59 PM Square-Off"
+    "सुबह 9:45 से 12:00 PM | Nifty 50 और Sensex दोनों में अलग-अलग 40Δ स्प्रेड, SL ₹1,700, TSL (1200→+200, 2000+→+800) और 2:59 PM Square-Off"
 )
 
 tab_live, tab_bt = st.tabs(
@@ -813,7 +869,7 @@ with tab_live:
     )
 
     st.info(
-        f"💰 **पेपर बैलेंस:** `₹{st.session_state['ema_paper_capital']:,.0f}` | 🛑 **SL:** `-₹{1700*ema_lots:,}/Index` | 🎯 **TSL:** `+₹{200*ema_lots:,}`"
+        f"💰 **पेपर बैलेंस:** `₹{st.session_state['ema_paper_capital']:,.0f}` | 🛑 **SL:** `-₹{1700*ema_lots:,}/Index` | 🎯 **TSL:** `1200→+₹{200*ema_lots:,}, 2000+→+₹{800*ema_lots:,}`"
     )
 
     @st.fragment(run_every=10)
@@ -850,17 +906,13 @@ with tab_live:
                     live_pnl_pts += (lg["entry_ltp"] - px) if lg["action"] == "SELL" else (px - lg["entry_ltp"])
 
                 live_pnl_rs = round(live_pnl_pts * tr["qty"], 2)
-                lots_tr = tr["lots"]
-
-                if not tr.get("tsl_active", False) and live_pnl_rs >= (1200.0 * lots_tr):
-                    tr["tsl_active"] = True
-                    tr["sl_rs"] = 200.0 * lots_tr
+                tsl_changed, cur_sl_rs = update_two_step_tsl(tr, live_pnl_rs)
+                if tsl_changed:
                     ema_save_multi_active(ema_map)
                     ema_send_tg(
-                        f"🔒 <b>16 EMA TSL LOCKED ({idx_k})!</b> SL अब +₹{int(200*lots_tr):,} पर सुरक्षित है।"
+                        f"🔒 <b>16 EMA TSL LOCKED ({idx_k})!</b> SL अब ₹{int(cur_sl_rs):+,} पर सुरक्षित है।"
                     )
 
-                cur_sl_rs = float(tr.get("sl_rs", -1700.0 * lots_tr))
                 if live_pnl_rs <= cur_sl_rs:
                     if ema_close_index_trade(
                         idx_k, curr_px_map, "TSL Hit 🔒" if tr.get("tsl_active") else "Initial SL Hit 🛑"
@@ -874,10 +926,15 @@ with tab_live:
                     c_a, c_b, c_c, c_d = st.columns([2, 1, 1, 1])
                     c_a.markdown(f"**📌 {idx_k} ({tr.get('direction')})** — {tr['summary']}")
                     c_b.metric("लाइव MTM", f"₹{live_pnl_rs:+,.0f}", f"Qty: {tr['qty']}")
-                    c_c.metric("सक्रिय SL", f"₹{cur_sl_rs:+,.0f}", "TSL 🔒" if tr.get("tsl_active") else "Initial SL")
+                    c_c.metric(
+                        "सक्रिय SL",
+                        f"₹{cur_sl_rs:+,.0f}",
+                        f"TSL Step {tr.get('tsl_step', 0)}" if tr.get("tsl_active") else "Initial SL",
+                    )
                     if c_d.button(f"🚨 {idx_k} बंद करें", key=f"ema_sq_{idx_k}", type="primary", use_container_width=True):
                         if ema_close_index_trade(idx_k, curr_px_map, "Manual Square-Off"):
                             st.rerun()
+                    _render_ema_legs_pnl_ltp(legs, curr_px_map, tr["qty"])
 
         in_entry_window = (9 * 60 + 45) <= curr_mins <= (12 * 60)
         if is_armed and in_entry_window:
@@ -1049,183 +1106,361 @@ with tab_live:
     render_ema16_live(ema_mode, ema_idx, tf_mins, ema_lots, ema_live_ok, auto_arm, ema_target_idxs)
 
 with tab_bt:
-    st.subheader("📊 16 EMA Pullback + 40 Delta Spread बैकटेस्ट (सही DTE व Lot Size)")
-    PERIOD_OPTIONS = {
-        "1 महीना (30 दिन)": 30,
-        "2 महीना (60 दिन)": 60,
-        "3 महीना (90 दिन)": 90,
-        "6 महीना (180 दिन)": 180,
-        "1 साल (365 दिन)": 365,
-    }
+    st.subheader("📊 16 EMA Pullback + 40 Delta Spread बैकटेस्ट")
+
+    bt_data_mode = st.radio(
+        "बैकटेस्ट डेटा स्रोत चुनें:",
+        [
+            "🕯️ Angel One Historical डेटा (Candle + Black-Scholes)",
+            "📁 ओरिजिनल सेव्ड डेटा (GitHub oc_logs / recorded_oc_history.csv)",
+        ],
+        horizontal=True,
+        key="ema_bt_src_radio",
+    )
+
     bc1, bc2, bc3, bc4 = st.columns([1.3, 1.2, 1.5, 1])
     with bc1:
         bt_idx = st.selectbox("इंडेक्स", ["Nifty 50", "Sensex"], key="ema_bt_idx")
     with bc2:
         bt_tf = st.selectbox("टाइमफ्रेम", ["5 Minute", "3 Minute"], key="ema_bt_tf")
     with bc3:
+        PERIOD_OPTIONS = {
+            "1 महीना (30 दिन)": 30,
+            "2 महीना (60 दिन)": 60,
+            "3 महीना (90 दिन)": 90,
+            "6 महीना (180 दिन)": 180,
+            "1 साल (365 दिन)": 365,
+        }
         bt_period_lbl = st.selectbox("बैकटेस्ट अवधि चुनें", list(PERIOD_OPTIONS.keys()), index=1, key="ema_bt_days")
     with bc4:
         bt_lots = st.number_input("लॉट", min_value=1, max_value=25, value=1, key="ema_bt_lots")
 
     apply_costs = st.checkbox("✅ Brokerage + Slippage + Tax घटाकर दिखाएं", value=True, key="ema_bt_cost_chk")
 
-    if st.button("🚀 16 EMA बैकटेस्ट चलाएं", use_container_width=True):
-        tf_m_bt = 5 if "5" in bt_tf else 3
-        days_n = PERIOD_OPTIONS[bt_period_lbl]
-        jwt, akey = ensure_angel_session()
-        if not jwt:
-            st.error("Angel One लॉगिन आवश्यक है।")
-        else:
-            with st.spinner("ऐतिहासिक कैंडल्स लोड हो रही हैं..."):
-                df_c = ema_fetch_intraday_candles(jwt, akey, bt_idx, tf_m_bt, days_back=days_n)
-                if df_c.empty:
-                    st.error("डेटा लोड नहीं हो पाया।")
+    if "ओरिजिनल सेव्ड डेटा" in bt_data_mode:
+        saved_log_files = gh_list_oc_logs()
+        st.caption(
+            f"📂 सेव्ड लॉग्स: `{', '.join(saved_log_files) if saved_log_files else 'कोई दैनिक फ़ाइल नहीं'}` | मुख्य लॉग: `{OC_RECORD_FILE}`"
+        )
+        if st.button("🚀 ओरिजिनल सेव्ड डेटा पर 16 EMA + OI बैकटेस्ट चलाएं", use_container_width=True):
+            with st.spinner("GitHub से सेव्ड ओरिजिनल डेटा लोड हो रहा है..."):
+                rec_df = load_recorded_oc_dataframe(selected_idx=bt_idx)
+
+            if rec_df.empty:
+                st.warning(f"{bt_idx} के लिए सेव्ड ओरिजिनल डेटा नहीं मिला।")
+            else:
+                req_cols = {"STRIKE", "CALL CHG OI", "PUT CHG OI", "CALL LTP", "PUT LTP"}
+                if not req_cols.issubset(set(rec_df.columns)):
+                    st.error("सेव्ड डेटा में STRIKE, CALL CHG OI, PUT CHG OI, CALL LTP, PUT LTP कॉलम उपलब्ध नहीं हैं।")
                 else:
                     meta = get_index_meta(bt_idx)
                     lot_qty, step, hedge_pts = meta["lot"], meta["step"], meta["hedge"]
                     total_qty = lot_qty * bt_lots
-                    iv_base = 0.14 if bt_idx == "Nifty 50" else 0.15
                     slip_mult = 1.0 if apply_costs else 0.0
 
-                    df_c["Date"] = df_c.index.date
-                    dte_map = build_backtest_dte_map(sorted(df_c["Date"].unique()), bt_idx)
-                    actual_days = df_c["Date"].nunique()
-                    logs = []
+                    rec_df = rec_df.copy()
+                    for col_n in ["STRIKE", "CALL CHG OI", "PUT CHG OI", "CALL LTP", "PUT LTP"]:
+                        rec_df[col_n] = pd.to_numeric(rec_df[col_n], errors="coerce")
+                    rec_df["CALL CHG OI"] = rec_df["CALL CHG OI"].fillna(0)
+                    rec_df["PUT CHG OI"] = rec_df["PUT CHG OI"].fillna(0)
+                    rec_df["CALL LTP"] = rec_df["CALL LTP"].fillna(0.0)
+                    rec_df["PUT LTP"] = rec_df["PUT LTP"].fillna(0.0)
+                    rec_df = rec_df.dropna(subset=["STRIKE"])
+                    rec_df["STRIKE"] = rec_df["STRIKE"].astype(int)
+                    if "Date" not in rec_df.columns:
+                        rec_df["Date"] = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")
+                    if "Time" not in rec_df.columns:
+                        rec_df["Time"] = "10:00"
+                    rec_df["Time_str"] = rec_df["Time"].astype(str).str.slice(0, 5)
 
-                    for dt, day_bars in df_c.groupby("Date"):
-                        day_bars = day_bars.between_time("09:15", "14:59")
-                        if len(day_bars) < 8:
+                    dt_objs = []
+                    for d_val in sorted(rec_df["Date"].astype(str).unique()):
+                        try:
+                            dt_objs.append(datetime.strptime(d_val[:10], "%Y-%m-%d").date())
+                        except Exception:
+                            pass
+                    dte_map = build_backtest_dte_map(dt_objs, bt_idx)
+                    logs_saved = []
+
+                    for d_val, g_day in rec_df.groupby("Date"):
+                        g_day = g_day.sort_values("Time_str")
+                        t_list = sorted(g_day["Time_str"].unique())
+                        if not t_list:
                             continue
-                        open_915 = float(day_bars["Open"].iloc[0])
-                        days_to_exp = dte_map.get(dt, 1)
-                        t_base = (days_to_exp + 0.5) / 365.0
 
-                        for i in range(3, len(day_bars)):
-                            bar_ts = day_bars.index[i]
-                            mins_now = bar_ts.hour * 60 + bar_ts.minute
-                            if mins_now < (9 * 60 + 45) or mins_now > (12 * 60):
-                                continue
-                            cur_bar = day_bars.iloc[i]
-                            prev_bars = day_bars.iloc[max(0, i - 4) : i]
+                        ent_t = next((t for t in t_list if "09:45" <= t <= "12:00"), t_list[0])
+                        snap_ent = g_day[g_day["Time_str"] == ent_t]
+                        if snap_ent.empty:
+                            continue
 
-                            day_chg_pct = ((cur_bar["Close"] - open_915) / open_915) * 100.0
-                            trend_dir = (
-                                "BULLISH"
-                                if day_chg_pct >= 0.15
-                                else ("BEARISH" if day_chg_pct <= -0.15 else "NEUTRAL")
-                            )
+                        if "Spot" in snap_ent.columns:
+                            sp_s = pd.to_numeric(snap_ent["Spot"], errors="coerce").dropna()
+                            spot_ent = float(sp_s.iloc[0]) if not sp_s.empty and float(sp_s.iloc[0]) > 0 else float(snap_ent["STRIKE"].median())
+                        else:
+                            spot_ent = float(snap_ent["STRIKE"].median())
 
-                            matched_dir = None
-                            if trend_dir == "BULLISH":
-                                for j in range(len(prev_bars) - 1, -1, -1):
-                                    tb = prev_bars.iloc[j]
-                                    if tb["Low"] <= tb["EMA16"] and tb["High"] > tb["EMA16"] and cur_bar["Close"] > tb["High"]:
-                                        matched_dir = "BULLISH"
-                                        break
-                            elif trend_dir == "BEARISH":
-                                for j in range(len(prev_bars) - 1, -1, -1):
-                                    tb = prev_bars.iloc[j]
-                                    if tb["High"] >= tb["EMA16"] and tb["Low"] < tb["EMA16"] and cur_bar["Close"] < tb["Low"]:
-                                        matched_dir = "BEARISH"
-                                        break
+                        atm_e = round(spot_ent / step) * step
+                        up3 = int(snap_ent[(snap_ent["STRIKE"] > atm_e) & (snap_ent["STRIKE"] <= atm_e + 3 * step)]["CALL CHG OI"].sum())
+                        dn3 = int(snap_ent[(snap_ent["STRIKE"] < atm_e) & (snap_ent["STRIKE"] >= atm_e - 3 * step)]["PUT CHG OI"].sum())
 
-                            if matched_dir:
-                                spot_ent = float(cur_bar["Close"])
-                                side = "PE" if matched_dir == "BULLISH" else "CE"
-                                best_k = round(spot_ent / step) * step
-                                best_d = 999.0
-                                for off in range(-6, 7):
-                                    cand_k = best_k + off * step
-                                    if side == "PE" and cand_k > spot_ent + step:
-                                        continue
-                                    if side == "CE" and cand_k < spot_ent - step:
-                                        continue
-                                    dv = abs(calc_bs_delta(spot_ent, cand_k, t_base, iv_base, side))
-                                    if abs(dv - 0.40) < best_d:
-                                        best_d = abs(dv - 0.40)
-                                        best_k = cand_k
+                        if dn3 > 0 and dn3 >= up3 * 1.15:
+                            m_dir = "BULLISH"
+                        elif up3 > 0 and up3 >= dn3 * 1.15:
+                            m_dir = "BEARISH"
+                        else:
+                            continue
 
-                                hedge_k = (best_k - hedge_pts) if side == "PE" else (best_k + hedge_pts)
-                                raw_sell = calc_bs_price(spot_ent, best_k, t_base, iv_base, side)
-                                raw_buy = calc_bs_price(spot_ent, hedge_k, t_base, iv_base, side)
-                                sell_ent = max(0.5, raw_sell - (max(0.35, raw_sell * 0.004) * slip_mult))
-                                buy_ent = raw_buy + (max(0.35, raw_buy * 0.01) * slip_mult)
+                        _, _, legs_e, _ = pick_40_delta_spread(m_dir, bt_idx, spot_ent, snap_ent)
+                        buy_lg = next((x for x in legs_e if x["action"] == "BUY"), None)
+                        sell_lg = next((x for x in legs_e if x["action"] == "SELL"), None)
+                        if not buy_lg or not sell_lg:
+                            continue
+                        if float(sell_lg["entry_ltp"]) <= 0 or float(buy_lg["entry_ltp"]) <= 0:
+                            continue
 
-                                sl_limit = -1700.0 * bt_lots
-                                tsl_locked = False
-                                exit_reason = "2:59 PM Exit ⏰"
-                                s_exit, b_exit = sell_ent, buy_ent
+                        raw_sell_e = float(sell_lg["entry_ltp"])
+                        raw_buy_e = float(buy_lg["entry_ltp"])
+                        sell_ent = max(0.5, raw_sell_e - (max(0.35, raw_sell_e * 0.004) * slip_mult))
+                        buy_ent = raw_buy_e + (max(0.35, raw_buy_e * 0.01) * slip_mult)
 
-                                rem_bars = day_bars.iloc[i + 1 :]
-                                total_rem = max(1, len(rem_bars))
-                                for step_idx, (_, ex_bar) in enumerate(rem_bars.iterrows()):
-                                    t_now = t_base * max(0.05, 1.0 - (0.35 * (step_idx / total_rem)))
-                                    worst_sp = float(ex_bar["Low"]) if matched_dir == "BULLISH" else float(ex_bar["High"])
-                                    best_sp = float(ex_bar["High"]) if matched_dir == "BULLISH" else float(ex_bar["Low"])
+                        col_p = "PUT LTP" if m_dir == "BULLISH" else "CALL LTP"
+                        sl_limit = -1700.0 * bt_lots
+                        tsl_locked = False
+                        exit_reason = "Session End ⏰"
+                        s_exit, b_exit = sell_ent, buy_ent
 
-                                    best_mtm = (
-                                        (sell_ent - calc_bs_price(best_sp, best_k, t_now, iv_base, side))
-                                        + (calc_bs_price(best_sp, hedge_k, t_now, iv_base, side) - buy_ent)
-                                    ) * total_qty
-                                    if not tsl_locked and best_mtm >= (1200.0 * bt_lots):
-                                        tsl_locked = True
-                                        sl_limit = 200.0 * bt_lots
+                        later_ts = [t for t in t_list if t > ent_t]
+                        for t_step in later_ts:
+                            snap_t = g_day[g_day["Time_str"] == t_step]
+                            r_s = snap_t[snap_t["STRIKE"] == int(sell_lg["strike"])]
+                            r_b = snap_t[snap_t["STRIKE"] == int(buy_lg["strike"])]
+                            s_now = float(r_s[col_p].iloc[0]) if (not r_s.empty and float(r_s[col_p].iloc[0]) > 0) else s_exit
+                            b_now = float(r_b[col_p].iloc[0]) if (not r_b.empty and float(r_b[col_p].iloc[0]) > 0) else b_exit
 
-                                    s_w = calc_bs_price(worst_sp, best_k, t_now, iv_base, side)
-                                    b_w = calc_bs_price(worst_sp, hedge_k, t_now, iv_base, side)
-                                    worst_mtm = ((sell_ent - s_w) + (b_w - buy_ent)) * total_qty
+                            cur_mtm = ((sell_ent - s_now) + (b_now - buy_ent)) * total_qty
+                            if cur_mtm > (2000.0 * bt_lots) and sl_limit < (800.0 * bt_lots):
+                                tsl_locked = True
+                                sl_limit = 800.0 * bt_lots
+                            elif cur_mtm >= (1200.0 * bt_lots) and sl_limit < (200.0 * bt_lots):
+                                tsl_locked = True
+                                sl_limit = 200.0 * bt_lots
 
-                                    s_exit = calc_bs_price(float(ex_bar["Close"]), best_k, t_now, iv_base, side)
-                                    b_exit = calc_bs_price(float(ex_bar["Close"]), hedge_k, t_now, iv_base, side)
-
-                                    if worst_mtm <= sl_limit:
-                                        s_exit, b_exit = s_w, b_w
-                                        exit_reason = (
-                                            f"TSL Hit (+₹{int(sl_limit):,}) 🔒"
-                                            if tsl_locked
-                                            else f"SL Hit (-₹{int(abs(sl_limit)):,}) 🛑"
-                                        )
-                                        break
-
-                                s_ext_f = s_exit + (max(0.35, s_exit * 0.004) * slip_mult)
-                                b_ext_f = max(0.05, b_exit - (max(0.35, b_exit * 0.01) * slip_mult))
-                                after_slip = ((sell_ent - s_ext_f) + (b_ext_f - buy_ent)) * total_qty
-                                brok = (
-                                    calc_spread_charges(
-                                        (sell_ent + b_ext_f) * total_qty, (s_ext_f + buy_ent) * total_qty
-                                    )
-                                    if apply_costs
-                                    else 0.0
-                                )
-
-                                logs.append(
-                                    {
-                                        "तारीख": str(dt),
-                                        "DTE": f"{days_to_exp} DTE",
-                                        "समय": bar_ts.strftime("%H:%M"),
-                                        "दिशा": matched_dir,
-                                        "स्प्रेड": f"Sell {best_k} {side} / Buy {hedge_k} {side}",
-                                        "नतीजा": exit_reason,
-                                        "Final P&L (₹)": round(after_slip - brok, 0),
-                                    }
+                            s_exit, b_exit = s_now, b_now
+                            if cur_mtm <= sl_limit:
+                                exit_reason = (
+                                    f"TSL Hit (+₹{int(sl_limit):,}) 🔒"
+                                    if tsl_locked
+                                    else f"SL Hit (-₹{int(abs(sl_limit)):,}) 🛑"
                                 )
                                 break
 
-                    st.caption(f"📌 **वास्तविक उपलब्ध डेटा:** `{actual_days} ट्रेडिंग दिन` | **Lot Size:** `{lot_qty} Qty`")
-                    if logs:
-                        res_df = pd.DataFrame(logs)
-                        res_df["कुल पूंजी (₹)"] = res_df["Final P&L (₹)"].cumsum()
+                        s_ext_f = s_exit + (max(0.35, s_exit * 0.004) * slip_mult)
+                        b_ext_f = max(0.05, b_exit - (max(0.35, b_exit * 0.01) * slip_mult))
+                        after_slip = ((sell_ent - s_ext_f) + (b_ext_f - buy_ent)) * total_qty
+                        brok = (
+                            calc_spread_charges(
+                                (sell_ent + b_ext_f) * total_qty, (s_ext_f + buy_ent) * total_qty
+                            )
+                            if apply_costs
+                            else 0.0
+                        )
+
+                        try:
+                            dte_val = dte_map.get(datetime.strptime(str(d_val)[:10], "%Y-%m-%d").date(), 1)
+                        except Exception:
+                            dte_val = 1
+
+                        logs_saved.append(
+                            {
+                                "तारीख": str(d_val)[:10],
+                                "DTE": f"{dte_val} DTE",
+                                "समय": ent_t,
+                                "दिशा": m_dir,
+                                "स्प्रेड": f"Sell {sell_lg['strike']} {sell_lg['side']} / Buy {buy_lg['strike']} {buy_lg['side']}",
+                                "नतीजा": exit_reason,
+                                "Final P&L (₹)": round(after_slip - brok, 0),
+                            }
+                        )
+
+                    st.caption(f"📌 **सेव्ड डेटा दिन:** `{len(rec_df['Date'].unique())}` | **Lot Size:** `{lot_qty} Qty`")
+                    if logs_saved:
+                        res_s = pd.DataFrame(logs_saved)
+                        res_s["कुल पूंजी (₹)"] = res_s["Final P&L (₹)"].cumsum()
                         m1, m2, m3 = st.columns(3)
-                        m1.metric("Final P&L", f"₹{res_df['Final P&L (₹)'].sum():+,.0f}", f"{len(res_df)} ट्रेड")
+                        m1.metric("Final P&L (Original OC)", f"₹{res_s['Final P&L (₹)'].sum():+,.0f}", f"{len(res_s)} ट्रेड")
                         m2.metric(
                             "Win Rate",
-                            f"{round((len(res_df[res_df['Final P&L (₹)'] > 0]) / len(res_df)) * 100, 1)}%",
+                            f"{round((len(res_s[res_s['Final P&L (₹)'] > 0]) / len(res_s)) * 100, 1)}%",
                         )
                         m3.metric(
                             "Max Drawdown",
-                            f"-₹{int((res_df['कुल पूंजी (₹)'].cummax() - res_df['कुल पूंजी (₹)']).max()):,}",
+                            f"-₹{int((res_s['कुल पूंजी (₹)'].cummax() - res_s['कुल पूंजी (₹)']).max()):,}",
                         )
-                        st.line_chart(res_df.set_index("तारीख")["कुल पूंजी (₹)"])
-                        st.dataframe(res_df, use_container_width=True, hide_index=True)
+                        st.line_chart(res_s.set_index("तारीख")["कुल पूंजी (₹)"])
+                        st.dataframe(res_s, use_container_width=True, hide_index=True)
                     else:
-                        st.info("चुनी गई अवधि में कोई सेटअप नहीं मिला।")
+                        st.info("सेव्ड ओरिजिनल डेटा में मान्य 16 EMA/OI ट्रेड सेटअप नहीं मिला।")
+    else:
+        if st.button("🚀 16 EMA बैकटेस्ट चलाएं", use_container_width=True):
+            tf_m_bt = 5 if "5" in bt_tf else 3
+            days_n = PERIOD_OPTIONS[bt_period_lbl]
+            jwt, akey = ensure_angel_session()
+            if not jwt:
+                st.error("Angel One लॉगिन आवश्यक है।")
+            else:
+                with st.spinner("ऐतिहासिक कैंडल्स लोड हो रही हैं..."):
+                    df_c = ema_fetch_intraday_candles(jwt, akey, bt_idx, tf_m_bt, days_back=days_n)
+                    if df_c.empty:
+                        st.error("डेटा लोड नहीं हो पाया।")
+                    else:
+                        meta = get_index_meta(bt_idx)
+                        lot_qty, step, hedge_pts = meta["lot"], meta["step"], meta["hedge"]
+                        total_qty = lot_qty * bt_lots
+                        iv_base = 0.14 if bt_idx == "Nifty 50" else 0.15
+                        slip_mult = 1.0 if apply_costs else 0.0
+
+                        df_c["Date"] = df_c.index.date
+                        dte_map = build_backtest_dte_map(sorted(df_c["Date"].unique()), bt_idx)
+                        actual_days = df_c["Date"].nunique()
+                        logs = []
+
+                        for dt, day_bars in df_c.groupby("Date"):
+                            day_bars = day_bars.between_time("09:15", "14:59")
+                            if len(day_bars) < 8:
+                                continue
+                            open_915 = float(day_bars["Open"].iloc[0])
+                            days_to_exp = dte_map.get(dt, 1)
+                            t_base = (days_to_exp + 0.5) / 365.0
+
+                            for i in range(3, len(day_bars)):
+                                bar_ts = day_bars.index[i]
+                                mins_now = bar_ts.hour * 60 + bar_ts.minute
+                                if mins_now < (9 * 60 + 45) or mins_now > (12 * 60):
+                                    continue
+                                cur_bar = day_bars.iloc[i]
+                                prev_bars = day_bars.iloc[max(0, i - 4) : i]
+
+                                day_chg_pct = ((cur_bar["Close"] - open_915) / open_915) * 100.0
+                                trend_dir = (
+                                    "BULLISH"
+                                    if day_chg_pct >= 0.15
+                                    else ("BEARISH" if day_chg_pct <= -0.15 else "NEUTRAL")
+                                )
+
+                                matched_dir = None
+                                if trend_dir == "BULLISH":
+                                    for j in range(len(prev_bars) - 1, -1, -1):
+                                        tb = prev_bars.iloc[j]
+                                        if tb["Low"] <= tb["EMA16"] and tb["High"] > tb["EMA16"] and cur_bar["Close"] > tb["High"]:
+                                            matched_dir = "BULLISH"
+                                            break
+                                elif trend_dir == "BEARISH":
+                                    for j in range(len(prev_bars) - 1, -1, -1):
+                                        tb = prev_bars.iloc[j]
+                                        if tb["High"] >= tb["EMA16"] and tb["Low"] < tb["EMA16"] and cur_bar["Close"] < tb["Low"]:
+                                            matched_dir = "BEARISH"
+                                            break
+
+                                if matched_dir:
+                                    spot_ent = float(cur_bar["Close"])
+                                    side = "PE" if matched_dir == "BULLISH" else "CE"
+                                    best_k = round(spot_ent / step) * step
+                                    best_d = 999.0
+                                    for off in range(-6, 7):
+                                        cand_k = best_k + off * step
+                                        if side == "PE" and cand_k > spot_ent + step:
+                                            continue
+                                        if side == "CE" and cand_k < spot_ent - step:
+                                            continue
+                                        dv = abs(calc_bs_delta(spot_ent, cand_k, t_base, iv_base, side))
+                                        if abs(dv - 0.40) < best_d:
+                                            best_d = abs(dv - 0.40)
+                                            best_k = cand_k
+
+                                    hedge_k = (best_k - hedge_pts) if side == "PE" else (best_k + hedge_pts)
+                                    raw_sell = calc_bs_price(spot_ent, best_k, t_base, iv_base, side)
+                                    raw_buy = calc_bs_price(spot_ent, hedge_k, t_base, iv_base, side)
+                                    sell_ent = max(0.5, raw_sell - (max(0.35, raw_sell * 0.004) * slip_mult))
+                                    buy_ent = raw_buy + (max(0.35, raw_buy * 0.01) * slip_mult)
+
+                                    sl_limit = -1700.0 * bt_lots
+                                    tsl_locked = False
+                                    exit_reason = "2:59 PM Exit ⏰"
+                                    s_exit, b_exit = sell_ent, buy_ent
+
+                                    rem_bars = day_bars.iloc[i + 1 :]
+                                    total_rem = max(1, len(rem_bars))
+                                    for step_idx, (_, ex_bar) in enumerate(rem_bars.iterrows()):
+                                        t_now = t_base * max(0.05, 1.0 - (0.35 * (step_idx / total_rem)))
+                                        worst_sp = float(ex_bar["Low"]) if matched_dir == "BULLISH" else float(ex_bar["High"])
+                                        best_sp = float(ex_bar["High"]) if matched_dir == "BULLISH" else float(ex_bar["Low"])
+
+                                        best_mtm = (
+                                            (sell_ent - calc_bs_price(best_sp, best_k, t_now, iv_base, side))
+                                            + (calc_bs_price(best_sp, hedge_k, t_now, iv_base, side) - buy_ent)
+                                        ) * total_qty
+                                        if best_mtm > (2000.0 * bt_lots) and sl_limit < (800.0 * bt_lots):
+                                            tsl_locked = True
+                                            sl_limit = 800.0 * bt_lots
+                                        elif best_mtm >= (1200.0 * bt_lots) and sl_limit < (200.0 * bt_lots):
+                                            tsl_locked = True
+                                            sl_limit = 200.0 * bt_lots
+
+                                        s_w = calc_bs_price(worst_sp, best_k, t_now, iv_base, side)
+                                        b_w = calc_bs_price(worst_sp, hedge_k, t_now, iv_base, side)
+                                        worst_mtm = ((sell_ent - s_w) + (b_w - buy_ent)) * total_qty
+
+                                        s_exit = calc_bs_price(float(ex_bar["Close"]), best_k, t_now, iv_base, side)
+                                        b_exit = calc_bs_price(float(ex_bar["Close"]), hedge_k, t_now, iv_base, side)
+
+                                        if worst_mtm <= sl_limit:
+                                            s_exit, b_exit = s_w, b_w
+                                            exit_reason = (
+                                                f"TSL Hit (+₹{int(sl_limit):,}) 🔒"
+                                                if tsl_locked
+                                                else f"SL Hit (-₹{int(abs(sl_limit)):,}) 🛑"
+                                            )
+                                            break
+
+                                    s_ext_f = s_exit + (max(0.35, s_exit * 0.004) * slip_mult)
+                                    b_ext_f = max(0.05, b_exit - (max(0.35, b_exit * 0.01) * slip_mult))
+                                    after_slip = ((sell_ent - s_ext_f) + (b_ext_f - buy_ent)) * total_qty
+                                    brok = (
+                                        calc_spread_charges(
+                                            (sell_ent + b_ext_f) * total_qty, (s_ext_f + buy_ent) * total_qty
+                                        )
+                                        if apply_costs
+                                        else 0.0
+                                    )
+
+                                    logs.append(
+                                        {
+                                            "तारीख": str(dt),
+                                            "DTE": f"{days_to_exp} DTE",
+                                            "समय": bar_ts.strftime("%H:%M"),
+                                            "दिशा": matched_dir,
+                                            "स्प्रेड": f"Sell {best_k} {side} / Buy {hedge_k} {side}",
+                                            "नतीजा": exit_reason,
+                                            "Final P&L (₹)": round(after_slip - brok, 0),
+                                        }
+                                    )
+                                    break
+
+                        st.caption(f"📌 **वास्तविक उपलब्ध डेटा:** `{actual_days} ट्रेडिंग दिन` | **Lot Size:** `{lot_qty} Qty`")
+                        if logs:
+                            res_df = pd.DataFrame(logs)
+                            res_df["कुल पूंजी (₹)"] = res_df["Final P&L (₹)"].cumsum()
+                            m1, m2, m3 = st.columns(3)
+                            m1.metric("Final P&L", f"₹{res_df['Final P&L (₹)'].sum():+,.0f}", f"{len(res_df)} ट्रेड")
+                            m2.metric(
+                                "Win Rate",
+                                f"{round((len(res_df[res_df['Final P&L (₹)'] > 0]) / len(res_df)) * 100, 1)}%",
+                            )
+                            m3.metric(
+                                "Max Drawdown",
+                                f"-₹{int((res_df['कुल पूंजी (₹)'].cummax() - res_df['कुल पूंजी (₹)']).max()):,}",
+                            )
+                            st.line_chart(res_df.set_index("तारीख")["कुल पूंजी (₹)"])
+                            st.dataframe(res_df, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("चुनी गई अवधि में कोई सेटअप नहीं मिला।")
