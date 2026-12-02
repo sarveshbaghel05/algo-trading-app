@@ -1,1 +1,39 @@
-{}
+{
+  "Sensex": {
+    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
+    "index": "Sensex",
+    "tf": "5m",
+    "direction": "BEARISH",
+    "strategy": "Bear Call (~39Δ)",
+    "summary": "Sell 83500 CE (Δ~0.39) / Buy 85000 CE",
+    "lots": 1,
+    "qty": 25,
+    "exch": "BFO",
+    "legs": [
+      {
+        "action": "BUY",
+        "strike": 85000,
+        "side": "CE",
+        "entry_ltp": 33.05,
+        "last_valid_ltp": 33.05,
+        "symbol": "SENSEX26D0385000CE",
+        "token": "825188",
+        "exch": "BFO"
+      },
+      {
+        "action": "SELL",
+        "strike": 83500,
+        "side": "CE",
+        "entry_ltp": 311.7,
+        "last_valid_ltp": 311.7,
+        "symbol": "SENSEX26D0383500CE",
+        "token": "822590",
+        "exch": "BFO"
+      }
+    ],
+    "entry_time": "11:56:48 AM",
+    "sl_rs": -1700.0,
+    "tsl_active": false,
+    "tsl_step": 0
+  }
+}
