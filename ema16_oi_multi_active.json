@@ -1,41 +1,4 @@
 {
-  "Nifty 50": {
-    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
-    "index": "Nifty 50",
-    "tf": "5m",
-    "direction": "BEARISH",
-    "strategy": "Bear Call (~38Δ)",
-    "summary": "Sell 25750 CE (Δ~0.38) / Buy 26250 CE",
-    "lots": 1,
-    "qty": 65,
-    "exch": "NFO",
-    "legs": [
-      {
-        "action": "BUY",
-        "strike": 26250,
-        "side": "CE",
-        "entry_ltp": 24.5,
-        "last_valid_ltp": 21.2,
-        "symbol": "NIFTY08DEC2626250CE",
-        "token": "42790",
-        "exch": "NFO"
-      },
-      {
-        "action": "SELL",
-        "strike": 25750,
-        "side": "CE",
-        "entry_ltp": 151.6,
-        "last_valid_ltp": 128.45,
-        "symbol": "NIFTY08DEC2625750CE",
-        "token": "42752",
-        "exch": "NFO"
-      }
-    ],
-    "entry_time": "09:55:24 AM",
-    "sl_rs": 200.0,
-    "tsl_active": true,
-    "tsl_step": 1
-  },
   "Sensex": {
     "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
     "index": "Sensex",
@@ -52,7 +15,7 @@
         "strike": 85100,
         "side": "CE",
         "entry_ltp": 7.65,
-        "last_valid_ltp": 6.85,
+        "last_valid_ltp": 5.9,
         "symbol": "SENSEX26D0385100CE",
         "token": "824710",
         "exch": "BFO"
@@ -62,7 +25,7 @@
         "strike": 83600,
         "side": "CE",
         "entry_ltp": 225.75,
-        "last_valid_ltp": 124.1,
+        "last_valid_ltp": 148.2,
         "symbol": "SENSEX26D0383600CE",
         "token": "822401",
         "exch": "BFO"
