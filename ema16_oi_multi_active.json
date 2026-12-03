@@ -15,7 +15,7 @@
         "strike": 26250,
         "side": "CE",
         "entry_ltp": 24.5,
-        "last_valid_ltp": 24.05,
+        "last_valid_ltp": 21.95,
         "symbol": "NIFTY08DEC2626250CE",
         "token": "42790",
         "exch": "NFO"
@@ -25,7 +25,7 @@
         "strike": 25750,
         "side": "CE",
         "entry_ltp": 151.6,
-        "last_valid_ltp": 148.85,
+        "last_valid_ltp": 131.8,
         "symbol": "NIFTY08DEC2625750CE",
         "token": "42752",
         "exch": "NFO"
@@ -52,7 +52,7 @@
         "strike": 85100,
         "side": "CE",
         "entry_ltp": 7.65,
-        "last_valid_ltp": 7.65,
+        "last_valid_ltp": 6.9,
         "symbol": "SENSEX26D0385100CE",
         "token": "824710",
         "exch": "BFO"
@@ -62,15 +62,15 @@
         "strike": 83600,
         "side": "CE",
         "entry_ltp": 225.75,
-        "last_valid_ltp": 225.75,
+        "last_valid_ltp": 125.45,
         "symbol": "SENSEX26D0383600CE",
         "token": "822401",
         "exch": "BFO"
       }
     ],
     "entry_time": "09:55:48 AM",
-    "sl_rs": -1700.0,
-    "tsl_active": false,
-    "tsl_step": 0
+    "sl_rs": 800.0,
+    "tsl_active": true,
+    "tsl_step": 2
   }
 }
