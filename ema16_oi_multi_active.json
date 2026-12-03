@@ -1,1 +1,39 @@
-{}
+{
+  "Nifty 50": {
+    "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
+    "index": "Nifty 50",
+    "tf": "5m",
+    "direction": "BEARISH",
+    "strategy": "Bear Call (~38Δ)",
+    "summary": "Sell 25750 CE (Δ~0.38) / Buy 26250 CE",
+    "lots": 1,
+    "qty": 65,
+    "exch": "NFO",
+    "legs": [
+      {
+        "action": "BUY",
+        "strike": 26250,
+        "side": "CE",
+        "entry_ltp": 24.5,
+        "last_valid_ltp": 24.5,
+        "symbol": "NIFTY08DEC2626250CE",
+        "token": "42790",
+        "exch": "NFO"
+      },
+      {
+        "action": "SELL",
+        "strike": 25750,
+        "side": "CE",
+        "entry_ltp": 151.6,
+        "last_valid_ltp": 151.6,
+        "symbol": "NIFTY08DEC2625750CE",
+        "token": "42752",
+        "exch": "NFO"
+      }
+    ],
+    "entry_time": "09:55:24 AM",
+    "sl_rs": -1700.0,
+    "tsl_active": false,
+    "tsl_step": 0
+  }
+}
