@@ -15,7 +15,7 @@
         "strike": 26250,
         "side": "CE",
         "entry_ltp": 24.5,
-        "last_valid_ltp": 21.95,
+        "last_valid_ltp": 21.2,
         "symbol": "NIFTY08DEC2626250CE",
         "token": "42790",
         "exch": "NFO"
@@ -25,16 +25,16 @@
         "strike": 25750,
         "side": "CE",
         "entry_ltp": 151.6,
-        "last_valid_ltp": 131.8,
+        "last_valid_ltp": 128.45,
         "symbol": "NIFTY08DEC2625750CE",
         "token": "42752",
         "exch": "NFO"
       }
     ],
     "entry_time": "09:55:24 AM",
-    "sl_rs": -1700.0,
-    "tsl_active": false,
-    "tsl_step": 0
+    "sl_rs": 200.0,
+    "tsl_active": true,
+    "tsl_step": 1
   },
   "Sensex": {
     "mode": "🟡 PAPER TRADING (वर्चुअल प्रैक्टिस)",
@@ -52,7 +52,7 @@
         "strike": 85100,
         "side": "CE",
         "entry_ltp": 7.65,
-        "last_valid_ltp": 6.9,
+        "last_valid_ltp": 6.85,
         "symbol": "SENSEX26D0385100CE",
         "token": "824710",
         "exch": "BFO"
@@ -62,7 +62,7 @@
         "strike": 83600,
         "side": "CE",
         "entry_ltp": 225.75,
-        "last_valid_ltp": 125.45,
+        "last_valid_ltp": 124.1,
         "symbol": "SENSEX26D0383600CE",
         "token": "822401",
         "exch": "BFO"
